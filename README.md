@@ -1,143 +1,168 @@
-# ScalpForge
+# ⚡ ScalpForge
 
-A local scalping bot for MetaTrader 5, sibling of TradeForge and CryptoForge.
-No login, no cloud: run it on the PC where MT5 is open, it connects, and it
-trades on its own on a **demo** account while you watch a dashboard at
-`http://127.0.0.1:8765`.
+**Part of the [TradeForge](https://github.com/Nosenga/TradeForge) family.** ScalpForge is a local scalping bot for MetaTrader 5. No login, no cloud: run it on the PC where MT5 is open, it connects, and it trades on its own on a **demo** account while you watch a dashboard at `http://127.0.0.1:8765`.
 
-Free tools only: Python, the official `MetaTrader5` package, pandas/numpy, and
-the standard library web server. The look is TradeForge's theme
-(`static/tradeforge-theme.css`).
+![TradeForge family](https://img.shields.io/badge/family-TradeForge-blueviolet)
+![Status](https://img.shields.io/badge/status-watch--only-yellow)
+![Python](https://img.shields.io/badge/python-3.14-blue)
+![MT5](https://img.shields.io/badge/MetaTrader-5_demo-blue)
+![License](https://img.shields.io/badge/license-private-red)
 
-## Read this first: the backtest found no edge
+> ⚠️ **The backtest found no edge.** ScalpForge ships in watch-only mode with no strategies enabled. Demo accounts only: there is no setting for real money. Read [Backtest Results](#-backtest-results) before turning anything on.
 
-Before any demo trading, every strategy was tested on HFM demo history with
-the broker's real per-candle spread, tuned on the older 70% and judged only on
-the newest 30% (`reports/backtest.md`, regenerate with
-`python -m scalpforge.research`).
+---
 
-Result of the run on 2026-12-11: **0 of 50 strategy/symbol/timeframe
-combinations passed** (100+ held-out trades, average R > 0, t >= 2, still
-positive with 1.5x spread).
+## 📋 Table of Contents
 
-- Forex on M1/M5 loses badly: EURUSD, GBPUSD and USDJPY lose 0.3 to 0.5R per
-  trade even after tuning. On EURUSD M1 the median spread (1.6 pips) is larger
-  than the median candle range (ATR 1.1 pips), so the cost eats everything.
-- Gold (XAUUSD) is the only market near breakeven: about +0.00R per trade over
-  4,104 held-out trades. That is no edge, just a cheaper spread relative to
-  its moves.
-- With zero spread, the strategies average about 0R. So a raw-spread account
-  would cut the loss but not create a profit: there is no edge before costs to
-  protect.
-- Tuning mostly "worked" by picking strict spread filters that leave too few
-  trades to mean anything, which is the same overfitting seen in TradeForge.
+- [The TradeForge Family](#-the-tradeforge-family)
+- [What is ScalpForge?](#-what-is-scalpforge)
+- [Features](#-features)
+- [Tech Stack](#️-tech-stack)
+- [Project Structure](#-project-structure)
+- [Getting Started](#-getting-started)
+- [Trading Strategies](#-trading-strategies)
+- [Backtest Results](#-backtest-results)
+- [ML Filter](#-ml-filter-tested-did-not-pass)
+- [Telegram Alerts](#-telegram-alerts)
+- [Security Notes](#-security-notes)
 
-So ScalpForge ships in **watch-only mode** with **no strategies enabled**.
-Turning a strategy on, even on demo, is a forward test of something that did
-not pass, and the dashboard labels it "not proven".
+---
 
-## ML filter: tested, did not pass
+## 🧩 The TradeForge Family
 
-`python -m scalpforge.ml_filter` trains a free local model (scikit-learn
-gradient boosting) that scores every strategy signal on XAUUSD and BTCUSD M5
-and skips the low scores. It learns from ATR, spread vs ATR and stop, hour,
-day, trend, distance from EMA200, RSI, recent returns, Bollinger position,
-volume and the strategy and side. Train on the oldest 50%, pick the threshold
-on the next 20%, judge once on the newest 30%, with an embargo so no trade
-straddles a boundary. Report: `reports/ml_filter.md`.
+ScalpForge is one of four projects in the **TradeForge** environment. Each lives in its own repo and runs on its own, but they share a look (the TradeForge theme), the same safety rule (paper, demo or testnet before any real money) and the same honesty rule (a win rate is only shown if a real backtest produced it). [TradeForge](https://github.com/Nosenga/TradeForge) is the umbrella platform and its README describes how they fit together.
 
-Run on 2026-12-11 (held-out, real spread, risk-guard spread rule applied):
+| Project | Role | Markets | Stack | Local address | Status |
+|---|---|---|---|---|---|
+| [**TradeForge**](https://github.com/Nosenga/TradeForge) | Umbrella platform: bots, signals, backtesting, Learn | Forex, gold, BTC (MT5 or Twelve Data) | FastAPI + React + Supabase | API `:8001`, UI `:5173` | Paper and MT5 demo bots |
+| [**SignalForge**](https://github.com/Nosenga/SignalForge) | Signals you copy into MetaTrader by hand | XAUUSD, EURUSD, USDJPY | FastAPI + SQLite | `:8000` | Live signals + Telegram alerts |
+| [**ScalpForge**](https://github.com/Nosenga/ScalpForge) | Scalping bot for MT5 | Forex, gold, BTC (MT5 demo) | Python + MetaTrader5 | `:8765` | Watch-only: backtest found no edge |
+| [**CryptoForge**](https://github.com/Nosenga/CryptoForge) | Binance Spot bot with exchange-side OCO | BTCUSDT, ETHUSDT | ASP.NET Core 8 + SQLite | `:5021` | Testnet validation, edge not proven |
 
-| Bot | Trades | Total R | Avg R | t |
-|---|---|---|---|---|
-| Plain | 5,556 | -438.8 | -0.079 | -4.86 |
-| With ML filter | 1,196 | -39.6 | -0.033 | -0.95 |
+📍 **You are here: ScalpForge.** Every project has its own port, so all four can run at once on one PC.
 
-The filter is real but not enough. It beat 98% of random filters that skip
-the same share of signals, and it took gold from a small loss to exactly
-breakeven (+0.001R over 967 trades). It did nothing for BTC (-0.18R per trade
-with or without it). It still loses overall, so it **did not pass**:
-`ML_FILTER=true` on its own is ignored (the dashboard says "refused").
+---
 
-To run it anyway as a demo experiment, set both lines below. The dashboard
-then shows a yellow "ML filter experiment" notice, and every safety limit
-still applies:
+## 🎯 What is ScalpForge?
 
-```
-ML_FILTER=true
-ML_FILTER_EXPERIMENT=true
-```
+TradeForge's bots work on 5-minute to daily candles. ScalpForge asks whether **M1 and M5 scalping** can work on the same MT5 demo account, and tests that honestly before trading.
 
-The model is saved to `state/ml_filter.pkl` by `python -m scalpforge.ml_filter`
-with its verdict; a model that passes needs only `ML_FILTER=true`.
+It:
 
-## Telegram alerts
+- **Connects** to the MT5 terminal already open and logged in on this PC (it never sees your password)
+- **Scans** EURUSD, GBPUSD, USDJPY, XAUUSD and BTCUSD on M1 and M5
+- **Backtests** five scalping strategies with the broker's real per-candle spread, tuned on old data and judged on new data
+- **Trades** only on a demo account, only when you switch it on, and only through a hard safety layer
+- **Alerts** you on Telegram through SignalForge's bot
+- **Shows** everything on a local dashboard in the TradeForge theme (`static/tradeforge-theme.css`)
 
-ScalpForge uses the same Telegram bot as SignalForge; every message starts
-with "⚡ ScalpForge". It sends: started/stopped, trade opened (entry, SL, TP),
-trade closed (why, R and money), orders refused (at most once per 30 minutes
-per reason), and the kill switch / daily loss stop. Copy `TELEGRAM_BOT_TOKEN`
-and `TELEGRAM_CHAT_ID` from `lazy-trader-hub/backend/.env` into ScalpForge's
-`.env` (never committed), restart, and press **Test Telegram** on the dashboard.
+---
 
-## Safety layer (`scalpforge/risk_guard.py`)
+## ✨ Features
+
+### 🛡️ Safety layer (`scalpforge/risk_guard.py`)
 
 Every order passes these checks first, and is refused otherwise:
 
-1. **Kill switch** off (the red button on the dashboard; it also closes every
-   ScalpForge position).
+1. **Kill switch** off (the red button on the dashboard; it also closes every ScalpForge position).
 2. **TRADING_ENABLED=true** in `.env` (default false = watch only).
-3. **DEMO account only.** There is no setting for real accounts; that needs a
-   code change.
+3. **DEMO account only.** There is no setting for real accounts; that needs a code change.
 4. Symbol on `ALLOWED_SYMBOLS`.
 5. **Stop loss required**, on the right side of the price.
 6. **Lot <= MAX_LOT** (default 0.01).
 7. **Max open positions** (default 2), one per symbol.
-8. **Daily loss stop** (default 2% from the 00:00 UTC balance, open trades
-   included): turns the kill switch on and closes everything.
-9. **Spread filter**: spread at most `MAX_SPREAD_SL_FRACTION` (25%) of the
-   stop, plus optional per-symbol caps in points.
+8. **Daily loss stop** (default 2% from the 00:00 UTC balance, open trades included): turns the kill switch on and closes everything.
+9. **Spread filter**: spread at most `MAX_SPREAD_SL_FRACTION` (25%) of the stop, plus optional per-symbol caps in points.
 
-The bot only touches positions with its magic number (880088), so your manual
-trades and TradeForge's (770077) are left alone.
+The bot only touches positions with its magic number (880088), so your manual trades and TradeForge's (770077) are left alone.
 
-## Run it
+### 🖥️ Dashboard
+- Local only (`127.0.0.1:8765`), opens in your browser on start
+- Activity panel shows the signals it would take, even in watch-only mode
+- Kill switch, Telegram test button, and a "not proven" label on any strategy you turn on
 
-MT5 must be open and logged in to the demo account, with **Tools > Options >
-Expert Advisors > Allow algorithmic trading** ticked (only needed once trading
-is on).
+### 🧪 Research
+- Held-out backtester and report (`python -m scalpforge.research`)
+- ML signal filter with its own held-out test (`python -m scalpforge.ml_filter`)
+- Tests for the safety layer and the backtester
 
-```powershell
-cd C:\Users\godfr\OneDrive\Desktop\projects\ScalpForge
+---
+
+## 🛠️ Tech Stack
+
+Free tools only.
+
+| Technology | Purpose |
+|------------|---------|
+| **Python 3.14** | Core language |
+| **MetaTrader5** | Official package: candles, spreads and demo orders from the MT5 terminal (Windows) |
+| **pandas / NumPy** | Candles and indicators |
+| **scikit-learn** | Gradient boosting for the ML filter |
+| **Standard library web server** | Local dashboard, no framework |
+| **python-dotenv** | `.env` settings |
+| **pytest** | Test suite |
+
+---
+
+## 📂 Project Structure
+
+```
+ScalpForge/
+├── scalpforge/
+│   ├── config.py       # .env settings, kill switch file
+│   ├── risk_guard.py   # the hard safety rules (pure Python, tested)
+│   ├── mt5_link.py     # MT5 connection, candles, orders, close-all
+│   ├── strategies.py   # the five scalping strategies
+│   ├── backtest.py     # candle backtester with real bid/ask spread
+│   ├── research.py     # held-out tuning and report
+│   ├── ml_filter.py    # ML signal filter: training, held-out test, live scoring
+│   ├── notifier.py     # Telegram alerts (background thread, token never logged)
+│   ├── bot.py          # the trading loop
+│   └── server.py       # local dashboard (127.0.0.1 only)
+├── static/             # dashboard page and TradeForge theme
+├── reports/            # backtest.md, backtest.csv, candidates.json, ml_filter.md
+├── state/              # kill switch, event log, candle cache (not in git)
+├── tests/              # safety layer and backtester tests
+├── requirements.txt
+├── .env.example
+└── README.md
 ```
 
-First time only:
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- **Windows** with **Python 3.14**
+- **MetaTrader 5** open and logged in to a **demo** account, with **Tools > Options > Expert Advisors > Allow algorithmic trading** ticked (only needed once trading is on)
+
+### Setup (Windows PowerShell)
 
 ```powershell
+git clone https://github.com/Nosenga/ScalpForge.git
+cd ScalpForge
+
+# First time only
 py -3.14 -m venv .venv
-```
-
-```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-```powershell
 Copy-Item .env.example .env
-```
 
-Start the dashboard and bot (opens your browser):
-
-```powershell
+# Start the dashboard and bot (opens your browser at http://127.0.0.1:8765)
 .venv\Scripts\python.exe -m scalpforge
 ```
 
-Re-run the backtest (about 1 minute; `--refresh` downloads fresh candles):
+Port 8765 (`DASHBOARD_PORT` in `.env`) doesn't clash with the rest of the family (8000, 8001, 5021).
+
+### Re-run the backtest
+
+About 1 minute; `--refresh` downloads fresh candles.
 
 ```powershell
 .venv\Scripts\python.exe -m scalpforge.research --refresh
 ```
 
-Run the tests:
+### Run the tests
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
@@ -145,19 +170,20 @@ Run the tests:
 
 ### Turning a strategy on (demo forward test)
 
-In `.env`, add jobs as `strategy:SYMBOL:TF` and, only if you want orders sent,
-set `TRADING_ENABLED=true`. Each job uses the parameters the backtest picked
-for it. The least bad on the last run were gold breakouts:
+In `.env`, add jobs as `strategy:SYMBOL:TF` and, only if you want orders sent, set `TRADING_ENABLED=true`. Each job uses the parameters the backtest picked for it. The least bad on the last run were gold breakouts:
 
 ```
 STRATEGIES=donchian_break:XAUUSD:M5,donchian_break:XAUUSD:M1
 TRADING_ENABLED=true
 ```
 
-Leave `TRADING_ENABLED=false` first for a day to see the signals it would
-take in the Activity panel.
+Leave `TRADING_ENABLED=false` first for a day to see the signals it would take in the Activity panel.
 
-## Strategies (`scalpforge/strategies.py`)
+---
+
+## 📈 Trading Strategies
+
+All in `scalpforge/strategies.py`.
 
 | Name | Idea |
 |---|---|
@@ -167,44 +193,75 @@ take in the Activity panel.
 | `rsi2_trend` | With the EMA200 trend, buy RSI2 < 10, sell RSI2 > 90 |
 | `london_orb` | Break of the 06:00 UTC hour's range between 07:00 and 10:00, once a day |
 
-Stops are ATR-based, targets a multiple of the stop. Trades still open after
-60 candles (M1) or 36 candles (M5) are closed, as in the backtest. The same
-code drives the backtest and the live bot.
+Stops are ATR-based, targets a multiple of the stop. Trades still open after 60 candles (M1) or 36 candles (M5) are closed, as in the backtest. The same code drives the backtest and the live bot.
 
-## Files
+---
+
+## 🧪 Backtest Results
+
+Before any demo trading, every strategy was tested on HFM demo history with the broker's real per-candle spread, tuned on the older 70% and judged only on the newest 30% (`reports/backtest.md`, regenerate with `python -m scalpforge.research`).
+
+Result of the run on 2026-12-11: **0 of 50 strategy/symbol/timeframe combinations passed** (100+ held-out trades, average R > 0, t >= 2, still positive with 1.5x spread).
+
+- Forex on M1/M5 loses badly: EURUSD, GBPUSD and USDJPY lose 0.3 to 0.5R per trade even after tuning. On EURUSD M1 the median spread (1.6 pips) is larger than the median candle range (ATR 1.1 pips), so the cost eats everything.
+- Gold (XAUUSD) is the only market near breakeven: about +0.00R per trade over 4,104 held-out trades. That is no edge, just a cheaper spread relative to its moves.
+- With zero spread, the strategies average about 0R. So a raw-spread account would cut the loss but not create a profit: there is no edge before costs to protect.
+- Tuning mostly "worked" by picking strict spread filters that leave too few trades to mean anything, which is the same overfitting seen in TradeForge.
+
+So ScalpForge ships in **watch-only mode** with **no strategies enabled**. Turning a strategy on, even on demo, is a forward test of something that did not pass, and the dashboard labels it "not proven".
+
+---
+
+## 🤖 ML Filter: tested, did not pass
+
+`python -m scalpforge.ml_filter` trains a free local model (scikit-learn gradient boosting) that scores every strategy signal on XAUUSD and BTCUSD M5 and skips the low scores. It learns from ATR, spread vs ATR and stop, hour, day, trend, distance from EMA200, RSI, recent returns, Bollinger position, volume and the strategy and side. Train on the oldest 50%, pick the threshold on the next 20%, judge once on the newest 30%, with an embargo so no trade straddles a boundary. Report: `reports/ml_filter.md`.
+
+Run on 2026-12-11 (held-out, real spread, risk-guard spread rule applied):
+
+| Bot | Trades | Total R | Avg R | t |
+|---|---|---|---|---|
+| Plain | 5,556 | -438.8 | -0.079 | -4.86 |
+| With ML filter | 1,196 | -39.6 | -0.033 | -0.95 |
+
+The filter is real but not enough. It beat 98% of random filters that skip the same share of signals, and it took gold from a small loss to exactly breakeven (+0.001R over 967 trades). It did nothing for BTC (-0.18R per trade with or without it). It still loses overall, so it **did not pass**: `ML_FILTER=true` on its own is ignored (the dashboard says "refused").
+
+To run it anyway as a demo experiment, set both lines below. The dashboard then shows a yellow "ML filter experiment" notice, and every safety limit still applies:
 
 ```
-scalpforge/
-  config.py       .env settings, kill switch file
-  risk_guard.py   the hard safety rules (pure Python, tested)
-  mt5_link.py     MT5 connection, candles, orders, close-all
-  strategies.py   the five scalping strategies
-  backtest.py     candle backtester with real bid/ask spread
-  research.py     held-out tuning and report
-  ml_filter.py    ML signal filter: training, held-out test, live scoring
-  notifier.py     Telegram alerts (background thread, token never logged)
-  bot.py          the trading loop
-  server.py       local dashboard (127.0.0.1 only)
-static/           dashboard page and TradeForge theme
-reports/          backtest.md, backtest.csv, candidates.json
-state/            kill switch, event log, candle cache (not in git)
-tests/            safety layer and backtester tests
+ML_FILTER=true
+ML_FILTER_EXPERIMENT=true
 ```
 
-## Git
+The model is saved to `state/ml_filter.pkl` by `python -m scalpforge.ml_filter` with its verdict; a model that passes needs only `ML_FILTER=true`.
 
-Run these yourself from the ScalpForge folder:
+---
 
-```powershell
-git init
-```
+## 🔔 Telegram Alerts
 
-```powershell
-git add .
-```
+ScalpForge uses the same Telegram bot as SignalForge; every message starts with "⚡ ScalpForge". It sends: started/stopped, trade opened (entry, SL, TP), trade closed (why, R and money), orders refused (at most once per 30 minutes per reason), and the kill switch / daily loss stop.
 
-```powershell
-git commit -m "ScalpForge: local MT5 scalping bot with safety layer, held-out backtest and dashboard"
-```
+Copy `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from SignalForge's `backend/.env` (local folder `lazy-trader-hub`) into ScalpForge's `.env` (never committed), restart, and press **Test Telegram** on the dashboard.
 
-`.env` and `state/` are ignored. No GitHub repo has been created.
+---
+
+## 🔒 Security Notes
+
+- `.env`, `state/` and saved models are gitignored, so tokens and the kill switch state are never committed
+- Demo accounts only, enforced in code; there is no setting for real money
+- ScalpForge never sees or stores your MT5 password: it talks to the terminal that is already logged in
+- The dashboard listens on `127.0.0.1` only
+- The Telegram token is never written to logs
+
+---
+
+## 📝 License
+
+Private - Personal Project
+
+---
+
+### Built because I am way too lazy to be physically analyzing the market all the GAWD DAMN TIME ✌️🫩 by Godfrey Nosenga
+
+**The TradeForge family:** [TradeForge](https://github.com/Nosenga/TradeForge) · [SignalForge](https://github.com/Nosenga/SignalForge) · [ScalpForge](https://github.com/Nosenga/ScalpForge) · [CryptoForge](https://github.com/Nosenga/CryptoForge)
+
+**Last Updated**: 2026-12-11

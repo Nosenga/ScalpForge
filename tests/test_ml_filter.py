@@ -23,3 +23,13 @@ def test_features_do_not_look_ahead():
 def test_no_model_means_filter_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(ml_filter, "MODEL_PATH", str(tmp_path / "none.pkl"))
     assert ml_filter.load_live_model() is None
+
+
+def test_failed_model_needs_experiment_flag(tmp_path, monkeypatch):
+    import pickle
+    path = tmp_path / "m.pkl"
+    with open(path, "wb") as f:
+        pickle.dump({"model": None, "threshold": 0.4, "features": [], "summary": {"passed": False}}, f)
+    monkeypatch.setattr(ml_filter, "MODEL_PATH", str(path))
+    assert ml_filter.load_live_model() is None
+    assert ml_filter.load_live_model(allow_experiment=True) is not None

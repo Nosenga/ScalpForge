@@ -52,6 +52,7 @@ def _status() -> dict:
                    "max_daily_loss_pct": s.max_daily_loss_pct, "max_spread_sl_frac": s.max_spread_sl_frac,
                    "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
         "ml_filter": BOT.ml_state,
+        "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
         "jobs": BOT.jobs, "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "deals": [],
     }
@@ -125,6 +126,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/reset-kill":
             set_kill_switch(False)
             BOT.log("info", "Kill switch reset")
+        elif path == "/api/telegram/test":
+            if not BOT.tg.enabled:
+                return self._json({"ok": False, "error": "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"}, 400)
+            from . import notifier
+            BOT.tg.send(notifier.plain("🔔", "Test alert from the ScalpForge dashboard"))
         elif path == "/api/bot/start":
             BOT.start()
         elif path == "/api/bot/stop":
@@ -151,5 +157,6 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        BOT.stop()
+        BOT.stop("ScalpForge was shut down")
+        BOT.tg.flush()
         httpd.server_close()

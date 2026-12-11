@@ -26,8 +26,9 @@ How it avoids fooling itself:
 
 It PASSES only if, on test: 100+ trades, average R > 0, t >= 2, better than
 the plain bot, better than 95% of random filters, and still positive with
-1.5x spread. Only then does it save state/ml_filter.pkl, which the bot can use
-when ML_FILTER=true (off by default).
+1.5x spread. The model is saved to state/ml_filter.pkl with its verdict. The bot
+uses it when ML_FILTER=true and it passed, or, for a model that FAILED, only
+when ML_FILTER_EXPERIMENT=true as well (a deliberate demo experiment).
 
 Output: reports/ml_filter.md, reports/ml_filter.json
 """
@@ -248,12 +249,12 @@ def main():
     os.makedirs(REPORTS_DIR, exist_ok=True)
     with open(os.path.join(REPORTS_DIR, "ml_filter.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, default=str)
-    if passed:
-        final = make_model().fit(pd.concat([tr, va])[cols], pd.concat([tr, va])["won"])
-        with open(MODEL_PATH, "wb") as f:
-            pickle.dump({"model": final, "threshold": best_thr, "features": cols, "summary": summary}, f)
-    elif os.path.exists(MODEL_PATH):
-        os.remove(MODEL_PATH)            # never leave an old passing model behind
+    # The model is always saved, labelled with its verdict. The bot uses a model that
+    # did not pass ONLY when ML_FILTER_EXPERIMENT=true (demo experiment, on purpose).
+    os.makedirs(STATE_DIR, exist_ok=True)
+    final = make_model().fit(pd.concat([tr, va])[cols], pd.concat([tr, va])["won"])
+    with open(MODEL_PATH, "wb") as f:
+        pickle.dump({"model": final, "threshold": best_thr, "features": cols, "summary": summary}, f)
     write_report(summary, time.time() - t0)
     print(json.dumps({k: summary[k] for k in ("passed", "auc", "beats_random_share")}, default=str))
     for k in ("plain", "ml", "plain_stress", "ml_stress"):
@@ -276,8 +277,8 @@ def write_report(sm, secs):
         f"## Verdict: {'PASSED' if sm['passed'] else 'DID NOT PASS'}", "",
         ("The filter beat the plain bot and random filters on held-out data. It may be switched on for DEMO with "
          "ML_FILTER=true." if sm["passed"] else
-         "The filter did not clear every bar on held-out data, so no model was saved and the bot cannot use it. "
-         "ML_FILTER=true is ignored."), "",
+         "The filter did not clear every bar on held-out data. ML_FILTER=true alone is ignored; the bot uses this "
+         "model only as a deliberate demo experiment with ML_FILTER_EXPERIMENT=true."), "",
         f"- Prediction quality (AUC, 0.5 = coin flip): train {sm['auc']['train']}, validation "
         f"{sm['auc']['valid']}, **test {sm['auc']['test']}**",
         f"- Signals: train {sm['signals']['train']}, validation {sm['signals']['valid']}, test {sm['signals']['test']}",
@@ -302,13 +303,16 @@ def write_report(sm, secs):
 
 # ------------------------------------------------------------------ live use
 
-def load_live_model():
-    """The saved model, or None. Only a model that passed is ever saved."""
+def load_live_model(allow_experiment: bool = False):
+    """The saved model if it passed its held-out test, or (allow_experiment=True) even if it
+    did not. None otherwise."""
     if not os.path.exists(MODEL_PATH):
         return None
     with open(MODEL_PATH, "rb") as f:
         m = pickle.load(f)
-    return m if m.get("summary", {}).get("passed") else None
+    if m.get("summary", {}).get("passed") or allow_experiment:
+        return m
+    return None
 
 
 def score(m, df, point, symbol, strategy, side, sl_dist) -> float:

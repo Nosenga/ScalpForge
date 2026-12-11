@@ -56,10 +56,29 @@ Run on 2026-12-11 (held-out, real spread, risk-guard spread rule applied):
 The filter is real but not enough. It beat 98% of random filters that skip
 the same share of signals, and it took gold from a small loss to exactly
 breakeven (+0.001R over 967 trades). It did nothing for BTC (-0.18R per trade
-with or without it). It still loses overall, so it **did not pass**, no model
-was saved, and `ML_FILTER=true` is ignored (the dashboard says "refused"). If
-a future run passes, the model is saved to `state/ml_filter.pkl` and
-`ML_FILTER=true` switches it on, on demo only.
+with or without it). It still loses overall, so it **did not pass**:
+`ML_FILTER=true` on its own is ignored (the dashboard says "refused").
+
+To run it anyway as a demo experiment, set both lines below. The dashboard
+then shows a yellow "ML filter experiment" notice, and every safety limit
+still applies:
+
+```
+ML_FILTER=true
+ML_FILTER_EXPERIMENT=true
+```
+
+The model is saved to `state/ml_filter.pkl` by `python -m scalpforge.ml_filter`
+with its verdict; a model that passes needs only `ML_FILTER=true`.
+
+## Telegram alerts
+
+ScalpForge uses the same Telegram bot as SignalForge; every message starts
+with "⚡ ScalpForge". It sends: started/stopped, trade opened (entry, SL, TP),
+trade closed (why, R and money), orders refused (at most once per 30 minutes
+per reason), and the kill switch / daily loss stop. Copy `TELEGRAM_BOT_TOKEN`
+and `TELEGRAM_CHAT_ID` from `lazy-trader-hub/backend/.env` into ScalpForge's
+`.env` (never committed), restart, and press **Test Telegram** on the dashboard.
 
 ## Safety layer (`scalpforge/risk_guard.py`)
 
@@ -163,6 +182,7 @@ scalpforge/
   backtest.py     candle backtester with real bid/ask spread
   research.py     held-out tuning and report
   ml_filter.py    ML signal filter: training, held-out test, live scoring
+  notifier.py     Telegram alerts (background thread, token never logged)
   bot.py          the trading loop
   server.py       local dashboard (127.0.0.1 only)
 static/           dashboard page and TradeForge theme

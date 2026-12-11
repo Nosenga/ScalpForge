@@ -182,6 +182,25 @@ def today_deals(s: Settings) -> list:
     return out
 
 
+def closed_info(ticket: int) -> dict:
+    """How a position ended: exit price, money result and why (SL, TP, bot/manual close)."""
+    mt5 = connect()
+    deals = mt5.history_deals_get(position=ticket) or ()
+    outs = [d for d in deals if d.entry == getattr(mt5, "DEAL_ENTRY_OUT", 1)]
+    if not outs:
+        return {}
+    d = outs[-1]
+    reasons = {getattr(mt5, "DEAL_REASON_SL", 4): "stop loss", getattr(mt5, "DEAL_REASON_TP", 5): "take profit",
+               getattr(mt5, "DEAL_REASON_SO", 6): "stop out", getattr(mt5, "DEAL_REASON_EXPERT", 3): "closed by bot"}
+    profit = sum(float(x.profit) + float(getattr(x, "commission", 0)) + float(getattr(x, "swap", 0)) for x in outs)
+    reason = reasons.get(d.reason, "closed manually")
+    if reason == "closed by bot" and "time" in (d.comment or ""):
+        reason = "time exit"
+    elif reason == "closed by bot" and "kill" in (d.comment or ""):
+        reason = "kill switch"
+    return {"price": float(d.price), "profit": profit, "reason": reason}
+
+
 def _filling(mt5, flags: int) -> int:
     if flags & 1:
         return mt5.ORDER_FILLING_FOK

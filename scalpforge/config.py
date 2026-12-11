@@ -52,11 +52,15 @@ class Settings:
     strategies: List[str] = field(default_factory=list)   # "strategy:SYMBOL:TF", e.g. "ema_pullback:XAUUSD:M5"
     lot: float = 0.01
     ml_filter: bool = False                # ML_FILTER: skip signals the ML model scores low (only if it passed)
+    ml_experiment: bool = False            # ML_FILTER_EXPERIMENT: also allow a model that FAILED its test
     poll_seconds: int = 5
     magic: int = 880088
     symbol_map: Dict[str, str] = field(default_factory=dict)
     symbol_suffix: str = ""
     server_utc_offset: str = ""            # blank = measure from a live tick
+    # --- telegram (same bot as SignalForge) ---
+    telegram_token: str = field(default="", repr=False)
+    telegram_chat_id: str = ""
     # --- dashboard ---
     host: str = "127.0.0.1"
     port: int = 8765
@@ -80,11 +84,14 @@ class Settings:
             strategies=_list("STRATEGIES", ""),
             lot=float(os.getenv("LOT", "0.01")),
             ml_filter=_bool("ML_FILTER"),
+            ml_experiment=_bool("ML_FILTER_EXPERIMENT"),
             poll_seconds=int(os.getenv("POLL_SECONDS", "5")),
             magic=int(os.getenv("MAGIC", "880088")),
             symbol_map=_map("MT5_SYMBOL_MAP"),
             symbol_suffix=os.getenv("MT5_SYMBOL_SUFFIX", ""),
             server_utc_offset=os.getenv("MT5_SERVER_UTC_OFFSET_HOURS", "").strip(),
+            telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
+            telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             host="127.0.0.1",                         # never configurable: local only
             port=int(os.getenv("DASHBOARD_PORT", "8765")),
         )

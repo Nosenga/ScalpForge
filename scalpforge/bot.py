@@ -6,24 +6,27 @@ Every POLL_SECONDS, for each entry in STRATEGIES ("strategy:SYMBOL:TF"):
 2. When a new candle has closed, compute the strategy's signal on it with the
    parameters the backtest picked for that combination (reports/backtest.csv),
    or the default ones if it has none.
-3. A signal becomes a market order only if risk_guard allows it (kill switch,
+3. If the ML filter is on, skip signals it scores below its threshold.
+4. A signal becomes a market order only if risk_guard allows it (kill switch,
    TRADING_ENABLED, DEMO, lot cap, max positions, daily loss, SL, spread).
    Otherwise it is logged as "watch" so you can see what it would have done.
-4. Open ScalpForge trades older than the backtest's max hold are closed, as in
+5. Open ScalpForge trades older than the backtest's max hold are closed, as in
    the backtest.
-5. If today's loss reaches MAX_DAILY_LOSS_PERCENT, the kill switch is turned on
+6. If today's loss reaches MAX_DAILY_LOSS_PERCENT, the kill switch is turned on
    and every ScalpForge position is closed.
+7. Trades opened and closed (with R), refusals, the kill switch and start/stop
+   are sent to Telegram when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
 """
 
 import csv
 import json
 import os
 import threading
-import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import ml_filter, mt5_link
+from . import notifier as tg
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
 from .strategies import STRATEGIES, signals
@@ -61,6 +64,9 @@ class Bot:
         self._stop = threading.Event()
         self.ml = None
         self.ml_state = "off"
+        self.open_pos = None              # ticket -> position, to notice trades closing
+        self.last_refusal = {}            # reason -> time, so Telegram is not spammed
+        self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
         self._load_jobs()
         self._load_ml()
 
@@ -86,11 +92,15 @@ class Bot:
     def _load_ml(self):
         if not self.settings.ml_filter:
             return
-        self.ml = ml_filter.load_live_model()
+        self.ml = ml_filter.load_live_model(allow_experiment=self.settings.ml_experiment)
         if self.ml is None:
             self.ml_state = "refused"
             self.log("warn", "ML_FILTER=true ignored: the ML filter did not pass its held-out test "
-                             "(see reports/ml_filter.md), so no model is saved")
+                             "(see reports/ml_filter.md). Set ML_FILTER_EXPERIMENT=true to run it anyway on demo.")
+        elif not self.ml["summary"].get("passed"):
+            self.ml_state = "experiment"
+            self.log("warn", f"ML filter EXPERIMENT: this model FAILED its held-out test and is running on demo "
+                             f"on purpose. Signals scoring below {self.ml['threshold']:.3f} are skipped.")
         else:
             self.ml_state = "on"
             self.log("info", f"ML filter on: signals scoring below {self.ml['threshold']:.3f} are skipped")
@@ -110,22 +120,31 @@ class Bot:
         self.running = True
         self._thread = threading.Thread(target=self._loop, name="scalpforge-bot", daemon=True)
         self._thread.start()
-        self.log("info", f"Bot started with {len(self.jobs)} strategy job(s); "
-                         f"trading {'ON (demo only)' if self.settings.trading_enabled else 'OFF (watch only)'}")
+        mode = "ON (demo only)" if self.settings.trading_enabled else "OFF (watch only)"
+        self.log("info", f"Bot started with {len(self.jobs)} strategy job(s); trading {mode}")
+        jobs = ", ".join(j["key"] for j in self.jobs) or "none"
+        ml = {"on": "on", "experiment": "EXPERIMENT (failed held-out test)",
+              "refused": "refused (did not pass)"}.get(self.ml_state, "off")
+        self.tg.send(f"▶️ <b>Started</b>\nJobs: <code>{tg.escape(jobs)}</code>\nTrading: {mode}\nML filter: {ml}"
+                     + ("\n🛑 Kill switch is ON" if kill_switch_on() else ""))
 
-    def stop(self):
+    def stop(self, reason: str = "paused on the dashboard"):
         self._stop.set()
         self.running = False
-        self.log("info", "Bot stopped")
+        self.log("info", f"Bot stopped ({reason})")
+        self.tg.send(tg.plain("⏸", f"Stopped: {reason}"))
 
     def kill(self, reason: str = "Kill switch pressed"):
         set_kill_switch(True, reason)
         try:
             res = mt5_link.close_all(self.settings)
-            self.log("kill", f"{reason}: closed {len(res['closed'])} position(s)"
-                             + (f", failed {res['errors']}" if res["errors"] else ""))
+            msg = (f"{reason}: closed {len(res['closed'])} position(s)"
+                   + (f", failed {res['errors']}" if res["errors"] else ""))
+            self.log("kill", msg)
         except Exception as e:  # noqa: BLE001
-            self.log("error", f"{reason}, but closing positions failed: {e}")
+            msg = f"{reason}, but closing positions failed: {e}"
+            self.log("error", msg)
+        self.tg.send(tg.plain("🛑", f"KILL SWITCH ON. {msg}. No new orders until you reset it on the dashboard."))
 
     # ------------------------------------------------------------ loop
     def _loop(self):
@@ -148,10 +167,29 @@ class Bot:
             loss = (start_bal - acc["equity"]) / start_bal * 100
             if loss >= s.max_daily_loss_pct:
                 self.kill(f"Daily loss stop ({loss:.2f}% >= {s.max_daily_loss_pct}%)")
-                return
+        self._watch_closes(acc)
         self._time_exits()
         for job in self.jobs:
             self._run_job(job)
+
+    def _watch_closes(self, acc):
+        """Notice ScalpForge positions that closed (SL, TP, time exit, manual) and report them in R."""
+        now = {p["ticket"]: p for p in mt5_link.positions(self.settings)}
+        if self.open_pos is not None:
+            for ticket, p in self.open_pos.items():
+                if ticket in now:
+                    continue
+                info = mt5_link.closed_info(ticket)
+                if not info:
+                    continue
+                side = 1 if p["action"] == "BUY" else -1
+                risk = abs(p["entry"] - p["sl"]) if p["sl"] else 0
+                r = (info["price"] - p["entry"]) * side / risk if risk else 0.0
+                self.log("exit", f"Closed {p['action']} {p['our_symbol']} #{ticket} ({info['reason']}): "
+                                 f"{r:+.2f}R, {info['profit']:+.2f} {acc['currency']}", profit=info["profit"], r=r)
+                self.tg.send(tg.closed(p["our_symbol"], p["action"], p["entry"], info["price"], r,
+                                       info["profit"], acc["currency"], info["reason"]))
+        self.open_pos = now
 
     def _time_exits(self):
         now = _now()
@@ -162,8 +200,9 @@ class Bot:
             held_min = (now - datetime.fromisoformat(p["opened"])).total_seconds() / 60
             if held_min >= MAX_HOLD[job["tf"]] * TF_MINUTES[job["tf"]]:
                 ok = mt5_link.close_position(p, self.settings, "SF time exit")
-                self.log("exit" if ok else "error", f"Time exit {p['our_symbol']} #{p['ticket']}"
-                         + ("" if ok else " FAILED"), profit=p["profit"])
+                if not ok:
+                    self.log("error", f"Time exit {p['our_symbol']} #{p['ticket']} FAILED")
+                    self.tg.send(tg.plain("⚠️", f"Time exit FAILED for {p['our_symbol']} #{p['ticket']}"))
 
     @staticmethod
     def _tag(job):
@@ -189,6 +228,7 @@ class Bot:
             return
         action = "BUY" if sig["signal"] > 0 else "SELL"
         meta = mt5_link.symbol_meta(job["symbol"], s)
+        p_win = None
         if self.ml is not None:
             p_win = ml_filter.score(self.ml, df.reset_index(drop=True), meta["point"], job["symbol"],
                                     job["strategy"], int(sig["signal"]), float(sig["sl"]))
@@ -208,5 +248,12 @@ class Bot:
         if res["success"]:
             self.log("order", f"{job['key']} {action} {res['lots']} @ {res['price']} SL {res['sl']} TP {res['tp']}",
                      ticket=res["ticket"])
+            note = f"ML score {p_win:.2f} (experiment)" if self.ml_state == "experiment" and p_win is not None else ""
+            self.tg.send(tg.opened(job["key"], action, res["lots"], res["price"], res["sl"], res["tp"], note))
         else:
             self.log("refused", f"{job['key']} {action}: {res['reason']}")
+            if res["reason"].startswith("Daily loss stop"):
+                self.kill(res["reason"])
+            elif _now() - self.last_refusal.get(res["reason"], _now() - timedelta(hours=1)) >= timedelta(minutes=30):
+                self.last_refusal[res["reason"]] = _now()
+                self.tg.send(tg.plain("🚫", f"Order refused, {job['key']} {action}: {res['reason']}"))

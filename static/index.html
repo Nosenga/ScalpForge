@@ -69,6 +69,7 @@
     <div class="nav-right">
       <button class="bgt" type="button" aria-label="Toggle decorative background" title="Toggle background candles">&#9681;</button>
       <span class="live"><span class="status-dot status-dot-yellow" id="liveDot"></span><span id="liveText">Connecting…</span></span>
+      <button class="btn btn-ghost" id="tgBtn" title="Send a test message to Telegram">Test Telegram</button>
       <button class="btn btn-ghost" id="botBtn">…</button>
       <button class="btn btn-danger kill" id="killBtn">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
@@ -219,6 +220,11 @@ $('killBtn').onclick = async () => {
   refresh();
 };
 $('resetBtn').onclick = async () => { try { await post('/api/reset-kill'); toast('Kill switch reset', 'success'); } catch (e) { toast(e.message, 'error'); } refresh(); };
+$('tgBtn').onclick = async () => {
+  const r = await fetch('/api/telegram/test', {method: 'POST', headers: {'X-ScalpForge': '1'}});
+  const b = await r.json().catch(() => ({}));
+  r.ok ? toast('Test alert sent to Telegram', 'success') : toast(b.error || 'Telegram test failed', 'error');
+};
 $('botBtn').onclick = async () => {
   try { await post(running ? '/api/bot/stop' : '/api/bot/start'); toast(running ? 'Bot paused' : 'Bot started', 'info'); } catch (e) { toast(e.message, 'error'); }
   refresh();
@@ -237,7 +243,8 @@ async function refresh() {
   $('resetBtn').style.display = s.kill_switch ? '' : 'none';
   $('meta').textContent = (s.jobs.length ? s.jobs.length + ' job' + (s.jobs.length > 1 ? 's' : '') : 'No jobs')
     + ` · lot ${L.lot} · max ${L.max_positions} positions · daily stop ${L.max_daily_loss_pct}%`
-    + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
+    + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "experiment" ? "EXPERIMENT" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
+    + ` · Telegram ${s.telegram ? (s.telegram_error ? 'error' : 'on') : 'off'}`
     + (a ? ` · ${a.server}` : '');
   $('footSyms').textContent = L.allowed_symbols.join(' · ');
 
@@ -245,6 +252,8 @@ async function refresh() {
   if (s.kill_switch) al += `<div class="risk-box danger">${ICON}<span><b>Kill switch is ON.</b> No orders will be sent. ${esc(s.kill_reason)}</span></div>`;
   if (a && a.trade_mode !== 'DEMO') al += `<div class="risk-box danger">${ICON}<span><b>This is a ${esc(a.trade_mode)} account.</b> ScalpForge refuses every order on non-demo accounts.</span></div>`;
   if (!ok) al += `<div class="risk-box danger">${ICON}<span>${esc(s.mt5)}</span></div>`;
+  if (s.ml_filter === 'experiment') al += `<div class="risk-box">${ICON}<span><b>ML filter experiment.</b> This model failed its held-out test (it still lost money after spread, and did not help BTC). It is running on demo on purpose to see how it behaves live.</span></div>`;
+  if (s.telegram_error) al += `<div class="risk-box">${ICON}<span>Telegram: ${esc(s.telegram_error)}</span></div>`;
   if (s.last_error) al += `<div class="risk-box">${ICON}<span>${esc(s.last_error)}</span></div>`;
   $('alerts').innerHTML = al;
 

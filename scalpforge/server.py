@@ -51,6 +51,7 @@ def _status() -> dict:
         "limits": {"max_lot": s.max_lot, "lot": s.lot, "max_positions": s.max_positions,
                    "max_daily_loss_pct": s.max_daily_loss_pct, "max_spread_sl_frac": s.max_spread_sl_frac,
                    "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
+        "ml_filter": BOT.ml_state,
         "jobs": BOT.jobs, "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "deals": [],
     }

@@ -237,6 +237,7 @@ async function refresh() {
   $('resetBtn').style.display = s.kill_switch ? '' : 'none';
   $('meta').textContent = (s.jobs.length ? s.jobs.length + ' job' + (s.jobs.length > 1 ? 's' : '') : 'No jobs')
     + ` · lot ${L.lot} · max ${L.max_positions} positions · daily stop ${L.max_daily_loss_pct}%`
+    + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
     + (a ? ` · ${a.server}` : '');
   $('footSyms').textContent = L.allowed_symbols.join(' · ');
 

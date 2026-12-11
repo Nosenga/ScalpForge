@@ -36,6 +36,31 @@ So ScalpForge ships in **watch-only mode** with **no strategies enabled**.
 Turning a strategy on, even on demo, is a forward test of something that did
 not pass, and the dashboard labels it "not proven".
 
+## ML filter: tested, did not pass
+
+`python -m scalpforge.ml_filter` trains a free local model (scikit-learn
+gradient boosting) that scores every strategy signal on XAUUSD and BTCUSD M5
+and skips the low scores. It learns from ATR, spread vs ATR and stop, hour,
+day, trend, distance from EMA200, RSI, recent returns, Bollinger position,
+volume and the strategy and side. Train on the oldest 50%, pick the threshold
+on the next 20%, judge once on the newest 30%, with an embargo so no trade
+straddles a boundary. Report: `reports/ml_filter.md`.
+
+Run on 2026-12-11 (held-out, real spread, risk-guard spread rule applied):
+
+| Bot | Trades | Total R | Avg R | t |
+|---|---|---|---|---|
+| Plain | 5,556 | -438.8 | -0.079 | -4.86 |
+| With ML filter | 1,196 | -39.6 | -0.033 | -0.95 |
+
+The filter is real but not enough. It beat 98% of random filters that skip
+the same share of signals, and it took gold from a small loss to exactly
+breakeven (+0.001R over 967 trades). It did nothing for BTC (-0.18R per trade
+with or without it). It still loses overall, so it **did not pass**, no model
+was saved, and `ML_FILTER=true` is ignored (the dashboard says "refused"). If
+a future run passes, the model is saved to `state/ml_filter.pkl` and
+`ML_FILTER=true` switches it on, on demo only.
+
 ## Safety layer (`scalpforge/risk_guard.py`)
 
 Every order passes these checks first, and is refused otherwise:
@@ -137,6 +162,7 @@ scalpforge/
   strategies.py   the five scalping strategies
   backtest.py     candle backtester with real bid/ask spread
   research.py     held-out tuning and report
+  ml_filter.py    ML signal filter: training, held-out test, live scoring
   bot.py          the trading loop
   server.py       local dashboard (127.0.0.1 only)
 static/           dashboard page and TradeForge theme

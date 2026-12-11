@@ -51,6 +51,7 @@ class Settings:
     # --- bot ---
     strategies: List[str] = field(default_factory=list)   # "strategy:SYMBOL:TF", e.g. "ema_pullback:XAUUSD:M5"
     lot: float = 0.01
+    ml_filter: bool = False                # ML_FILTER: skip signals the ML model scores low (only if it passed)
     poll_seconds: int = 5
     magic: int = 880088
     symbol_map: Dict[str, str] = field(default_factory=dict)
@@ -78,6 +79,7 @@ class Settings:
             allowed_symbols=[s.upper() for s in _list("ALLOWED_SYMBOLS", "EURUSD,XAUUSD")],
             strategies=_list("STRATEGIES", ""),
             lot=float(os.getenv("LOT", "0.01")),
+            ml_filter=_bool("ML_FILTER"),
             poll_seconds=int(os.getenv("POLL_SECONDS", "5")),
             magic=int(os.getenv("MAGIC", "880088")),
             symbol_map=_map("MT5_SYMBOL_MAP"),

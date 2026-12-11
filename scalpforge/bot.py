@@ -23,7 +23,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 
-from . import mt5_link
+from . import ml_filter, mt5_link
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
 from .strategies import STRATEGIES, signals
@@ -59,7 +59,10 @@ class Bot:
         self.jobs = []
         self._thread = None
         self._stop = threading.Event()
+        self.ml = None
+        self.ml_state = "off"
         self._load_jobs()
+        self._load_ml()
 
     # ------------------------------------------------------------ setup
     def _load_jobs(self):
@@ -79,6 +82,18 @@ class Bot:
                               "test_avg_r": info.get("test_avg_r"), "test_trades": info.get("test_trades")})
             if not info.get("candidate"):
                 self.log("warn", f"{k} did NOT pass the held-out backtest; on a demo account this is a forward test only")
+
+    def _load_ml(self):
+        if not self.settings.ml_filter:
+            return
+        self.ml = ml_filter.load_live_model()
+        if self.ml is None:
+            self.ml_state = "refused"
+            self.log("warn", "ML_FILTER=true ignored: the ML filter did not pass its held-out test "
+                             "(see reports/ml_filter.md), so no model is saved")
+        else:
+            self.ml_state = "on"
+            self.log("info", f"ML filter on: signals scoring below {self.ml['threshold']:.3f} are skipped")
 
     def log(self, kind: str, msg: str, **extra):
         e = {"time": _now().isoformat(timespec="seconds"), "kind": kind, "msg": msg, **extra}
@@ -174,6 +189,12 @@ class Bot:
             return
         action = "BUY" if sig["signal"] > 0 else "SELL"
         meta = mt5_link.symbol_meta(job["symbol"], s)
+        if self.ml is not None:
+            p_win = ml_filter.score(self.ml, df.reset_index(drop=True), meta["point"], job["symbol"],
+                                    job["strategy"], int(sig["signal"]), float(sig["sl"]))
+            if p_win < self.ml["threshold"]:
+                self.log("skip", f"{job['key']} {action}: ML score {p_win:.2f} below {self.ml['threshold']:.2f}")
+                return
         spread = meta["spread"]
         if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
             self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")

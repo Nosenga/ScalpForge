@@ -9,7 +9,8 @@ MT5 candles are BID prices, with each candle's spread in points. So:
 - If one candle touches both stop and target, the stop counts (pessimistic).
 - If a candle opens beyond the stop (a gap), the fill is that open, not the stop.
 - After max_hold candles the trade is closed at that candle's close.
-- One trade at a time per strategy; signals while in a trade are ignored.
+- One trade at a time per strategy; signals while in a trade are ignored
+  (allow_overlap=True simulates every signal on its own, for ML labels).
 - spread_mult > 1 makes every spread wider, to stress-test costs (the
   filter still sees the recorded spread, as the live bot would).
 - Spread filter: skip a signal when the signal candle's spread is more than
@@ -31,10 +32,12 @@ class Trade:
     side: int
     r: float
     reason: str
+    i_signal: int = -1
 
 
 def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
-        max_spread_frac: float = 1.0, spread_mult: float = 1.0, commission_r: float = 0.0):
+        max_spread_frac: float = 1.0, spread_mult: float = 1.0, commission_r: float = 0.0,
+        allow_overlap: bool = False):
     o = df["open"].to_numpy(float)
     h = df["high"].to_numpy(float)
     l = df["low"].to_numpy(float)
@@ -50,7 +53,7 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
     idx = np.flatnonzero(s != 0)
     busy_until = -1
     for i in idx:
-        if i <= busy_until or i + 1 >= n:
+        if (i <= busy_until and not allow_overlap) or i + 1 >= n:
             continue
         sd, td = sl_d[i], tp_d[i]
         if not (sd > 0) or not np.isfinite(td) or td <= 0:
@@ -91,7 +94,7 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
             px = c[j] if side == 1 else c[j] + spr[j]
             reason = "time"
         pnl = (px - entry) * side
-        trades.append(Trade(i + 1, j, side, pnl / sd - commission_r, reason))
+        trades.append(Trade(i + 1, j, side, pnl / sd - commission_r, reason, int(i)))
         busy_until = j
     return trades
 

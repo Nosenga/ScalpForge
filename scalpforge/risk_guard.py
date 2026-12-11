@@ -1,0 +1,86 @@
+"""
+Hard safety layer. EVERY order goes through check_order() first.
+
+Pure Python, no MT5 import, so it is easy to test. Rules, strictest first:
+
+1. Kill switch: the state/KILL_SWITCH file must not exist (dashboard button).
+2. Master switch: TRADING_ENABLED=true in .env (default off).
+3. DEMO accounts only. There is deliberately no setting to allow a real
+   account; that needs a code change.
+4. Symbol on ALLOWED_SYMBOLS.
+5. Stop loss required, on the correct side of the entry price.
+6. Lot size <= MAX_LOT.
+7. Open ScalpForge positions < MAX_POSITIONS, and one per symbol.
+8. Today's loss (from the balance at 00:00 UTC, counting open trades) under
+   MAX_DAILY_LOSS_PERCENT. Once hit, the kill switch is turned on.
+9. Spread filter: spread <= MAX_SPREAD_POINTS for the symbol (if set), and
+   spread <= MAX_SPREAD_SL_FRACTION of the stop distance.
+"""
+
+from dataclasses import dataclass
+from typing import Optional
+
+from .config import Settings, kill_switch_on
+
+
+@dataclass
+class Decision:
+    allowed: bool
+    reason: str
+    trip_kill_switch: bool = False
+
+    def __bool__(self):
+        return self.allowed
+
+
+def check_order(symbol: str, action: str, lot: float, price: float,
+                stop_loss: Optional[float], spread_points: float, point: float,
+                account: dict, open_positions: list, day_start_balance: float,
+                settings: Settings, kill_on: Optional[bool] = None) -> Decision:
+    symbol = (symbol or "").upper()
+    action = (action or "").upper()
+    kill_on = kill_switch_on() if kill_on is None else kill_on
+
+    if kill_on:
+        return Decision(False, "Kill switch is ON (reset it on the dashboard)")
+    if not settings.trading_enabled:
+        return Decision(False, "Trading is off (TRADING_ENABLED=false in .env)")
+
+    mode = str(account.get("trade_mode", "")).upper()
+    if mode != "DEMO":
+        return Decision(False, f"Refused: account is {mode or 'UNKNOWN'}; only DEMO accounts are allowed")
+
+    if symbol not in settings.allowed_symbols:
+        return Decision(False, f"{symbol} is not in ALLOWED_SYMBOLS")
+    if action not in ("BUY", "SELL"):
+        return Decision(False, f"Unknown action {action}")
+
+    if stop_loss is None or stop_loss <= 0:
+        return Decision(False, "Every order needs a stop loss")
+    if (action == "BUY" and stop_loss >= price) or (action == "SELL" and stop_loss <= price):
+        return Decision(False, "Stop loss is on the wrong side of the entry price")
+
+    if lot <= 0 or lot > settings.max_lot:
+        return Decision(False, f"Lot {lot} is above the MAX_LOT cap of {settings.max_lot}")
+
+    if len(open_positions) >= settings.max_positions:
+        return Decision(False, f"Already {len(open_positions)} open positions (max {settings.max_positions})")
+    if any(str(p.get("our_symbol", p.get("symbol", ""))).upper() == symbol for p in open_positions):
+        return Decision(False, f"A position on {symbol} is already open")
+
+    if day_start_balance and day_start_balance > 0:
+        equity = float(account.get("equity", account.get("balance", 0)))
+        loss_pct = (day_start_balance - equity) / day_start_balance * 100
+        if loss_pct >= settings.max_daily_loss_pct:
+            return Decision(False, f"Daily loss stop hit ({loss_pct:.2f}% >= {settings.max_daily_loss_pct}%)",
+                            trip_kill_switch=True)
+
+    cap = settings.max_spread_points.get(symbol)
+    if cap is not None and spread_points > cap:
+        return Decision(False, f"Spread {spread_points:.0f} pts is above the {cap} pt cap for {symbol}")
+    sl_points = abs(price - stop_loss) / point if point else 0
+    if sl_points <= 0 or spread_points > settings.max_spread_sl_frac * sl_points:
+        return Decision(False, f"Spread {spread_points:.0f} pts is more than "
+                               f"{settings.max_spread_sl_frac:.0%} of the {sl_points:.0f} pt stop")
+
+    return Decision(True, "OK")

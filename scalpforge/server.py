@@ -1,0 +1,154 @@
+"""
+Local dashboard. Standard library only, bound to 127.0.0.1 (never the network).
+
+    python -m scalpforge            # starts the dashboard and the bot
+
+No login, because nothing outside this PC can reach it. Two guards stop
+other websites open in your browser from pressing buttons for you:
+- the Host header must be 127.0.0.1/localhost on our port (blocks DNS rebinding)
+- every POST must carry the X-ScalpForge header, which a plain cross-site
+  form cannot send.
+"""
+
+import csv
+import json
+import mimetypes
+import os
+import socket
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import mt5_link
+from .bot import Bot
+from .config import KILL_FILE, REPORTS_DIR, STATIC_DIR, kill_switch_on, set_kill_switch
+
+BOT: Bot = None
+PORT = 0
+AVOID = {8000, 8001}
+
+
+def free_port(start: int) -> int:
+    p = start
+    while p in AVOID or not _is_free(p):
+        p += 1
+    return p
+
+
+def _is_free(p: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", p))
+            return True
+        except OSError:
+            return False
+
+
+def _status() -> dict:
+    s = BOT.settings
+    out = {
+        "bot_running": BOT.running, "trading_enabled": s.trading_enabled, "kill_switch": kill_switch_on(),
+        "kill_reason": open(KILL_FILE, encoding="utf-8").read() if kill_switch_on() else "",
+        "limits": {"max_lot": s.max_lot, "lot": s.lot, "max_positions": s.max_positions,
+                   "max_daily_loss_pct": s.max_daily_loss_pct, "max_spread_sl_frac": s.max_spread_sl_frac,
+                   "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
+        "jobs": BOT.jobs, "events": list(BOT.events)[:100], "last_error": BOT.last_error,
+        "mt5": None, "account": None, "positions": [], "deals": [],
+    }
+    try:
+        acc = mt5_link.account()
+        out["mt5"] = "connected"
+        out["account"] = acc
+        out["day_start_balance"] = mt5_link.day_start_balance(acc, s)
+        out["positions"] = mt5_link.positions(s)
+        out["deals"] = mt5_link.today_deals(s)
+    except Exception as e:  # noqa: BLE001
+        out["mt5"] = f"error: {e}"
+    return out
+
+
+def _backtest() -> dict:
+    path = os.path.join(REPORTS_DIR, "backtest.csv")
+    if not os.path.exists(path):
+        return {"rows": []}
+    with open(path, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    return {"rows": rows, "generated": os.path.getmtime(path)}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ScalpForge"
+
+    def log_message(self, *a):          # keep the console quiet
+        pass
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").lower()
+        return host in {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+
+    def _send(self, code: int, body: bytes, ctype: str = "application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, default=str).encode())
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, b"forbidden", "text/plain")
+        path = self.path.split("?")[0]
+        if path == "/api/status":
+            return self._json(_status())
+        if path == "/api/backtest":
+            return self._json(_backtest())
+        if path == "/":
+            path = "/index.html"
+        name = os.path.basename(path)          # flat static folder, no traversal
+        file = os.path.join(STATIC_DIR, name)
+        if os.path.isfile(file):
+            with open(file, "rb") as f:
+                return self._send(200, f.read(), mimetypes.guess_type(file)[0] or "application/octet-stream")
+        self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        if not self._host_ok() or self.headers.get("X-ScalpForge") != "1":
+            return self._send(403, b"forbidden", "text/plain")
+        path = self.path.split("?")[0]
+        if path == "/api/kill":
+            BOT.kill("Kill switch pressed on the dashboard")
+        elif path == "/api/reset-kill":
+            set_kill_switch(False)
+            BOT.log("info", "Kill switch reset")
+        elif path == "/api/bot/start":
+            BOT.start()
+        elif path == "/api/bot/stop":
+            BOT.stop()
+        else:
+            return self._send(404, b"not found", "text/plain")
+        self._json({"ok": True})
+
+
+def main():
+    global BOT, PORT
+    BOT = Bot()
+    PORT = free_port(BOT.settings.port)
+    httpd = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    url = f"http://127.0.0.1:{PORT}"
+    print(f"ScalpForge dashboard: {url}   (Ctrl+C to stop)")
+    print(f"Trading: {'ON (DEMO only)' if BOT.settings.trading_enabled else 'OFF, watch only'}; "
+          f"kill switch {'ON' if kill_switch_on() else 'off'}; jobs: {[j['key'] for j in BOT.jobs] or 'none'}")
+    BOT.start()
+    if os.getenv("SCALPFORGE_NO_BROWSER", "") == "":
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        BOT.stop()
+        httpd.server_close()

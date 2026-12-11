@@ -1,0 +1,257 @@
+"""
+Everything that talks to the MT5 terminal, through the free official
+MetaTrader5 package (Windows only). Adapted from TradeForge's mt5_executor.py
+and mt5_data.py.
+
+Python attaches to the MT5 terminal that is already open and logged in on this
+PC. ScalpForge never sees or stores the account password.
+
+Every ScalpForge order carries MAGIC; close_all() and the bot only touch
+positions with that magic number, so manual trades are left alone.
+"""
+
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import pandas as pd
+
+from . import risk_guard
+from .config import Settings, set_kill_switch
+
+DEVIATION_POINTS = 10
+TRADE_RETCODE_DONE = 10009
+PROBE_SYMBOL = "EURUSD"
+
+_mt5 = None
+_offset_hours: Optional[int] = None
+
+
+def _load():
+    global _mt5
+    if _mt5 is None:
+        try:
+            import MetaTrader5 as mt5  # noqa: N813
+        except ImportError as e:
+            raise RuntimeError("MetaTrader5 package missing: pip install MetaTrader5 (Windows only)") from e
+        _mt5 = mt5
+    return _mt5
+
+
+def connect():
+    mt5 = _load()
+    if mt5.terminal_info() is None and not mt5.initialize():
+        raise RuntimeError(f"Could not reach the MT5 terminal: {mt5.last_error()}. "
+                           "Is MetaTrader 5 open and logged in?")
+    return mt5
+
+
+def broker_symbol(symbol: str, s: Settings) -> str:
+    symbol = symbol.upper()
+    return s.symbol_map.get(symbol, symbol + s.symbol_suffix)
+
+
+def our_symbol(broker: str, s: Settings) -> str:
+    for ours, theirs in s.symbol_map.items():
+        if theirs == broker:
+            return ours
+    if s.symbol_suffix and broker.endswith(s.symbol_suffix):
+        return broker[: -len(s.symbol_suffix)].upper()
+    return broker.upper()
+
+
+def timeframe(mt5, tf: str):
+    table = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15}
+    if tf.upper() not in table:
+        raise ValueError(f"Unsupported timeframe {tf}")
+    return table[tf.upper()]
+
+
+def server_offset_hours(s: Settings) -> int:
+    """Hours to SUBTRACT from MT5 server time to get UTC (HFM: +2 winter, +3 summer)."""
+    global _offset_hours
+    if s.server_utc_offset:
+        return int(s.server_utc_offset)
+    mt5 = connect()
+    tick = mt5.symbol_info_tick(broker_symbol(PROBE_SYMBOL, s))
+    if tick is not None and getattr(tick, "time", 0):
+        diff = tick.time - time.time()
+        hours = round(diff / 3600)
+        if abs(diff - hours * 3600) <= 120 and -12 <= hours <= 14:
+            _offset_hours = hours
+    return _offset_hours if _offset_hours is not None else 2
+
+
+def symbol_meta(symbol: str, s: Settings) -> dict:
+    mt5 = connect()
+    sym = broker_symbol(symbol, s)
+    info = mt5.symbol_info(sym)
+    if info is None:
+        raise RuntimeError(f"{sym} is not offered by this broker (check MT5_SYMBOL_MAP / MT5_SYMBOL_SUFFIX)")
+    if not info.visible:
+        mt5.symbol_select(sym, True)
+    return {"broker": sym, "point": float(info.point), "digits": int(info.digits),
+            "spread": int(info.spread), "tick_value": float(info.trade_tick_value),
+            "tick_size": float(info.trade_tick_size), "volume_min": float(info.volume_min),
+            "volume_step": float(info.volume_step), "stops_level": int(info.trade_stops_level),
+            "filling_mode": int(getattr(info, "filling_mode", 0))}
+
+
+def rates(symbol: str, tf: str, count: int, s: Settings) -> pd.DataFrame:
+    """Candles, OLDEST first, with UTC open time, bid OHLC, tick volume and spread (points)."""
+    mt5 = connect()
+    sym = broker_symbol(symbol, s)
+    mt5.symbol_select(sym, True)
+    r = None
+    for n in (count, 99000, 50000, 20000):
+        if n > count:
+            continue
+        r = mt5.copy_rates_from_pos(sym, timeframe(mt5, tf), 0, int(n))
+        if r is not None and len(r):
+            break
+    if r is None or len(r) == 0:
+        raise RuntimeError(f"MT5 returned no candles for {sym} {tf}: {mt5.last_error()}")
+    df = pd.DataFrame(r)
+    off = server_offset_hours(s)
+    df["time"] = pd.to_datetime(df["time"], unit="s") - pd.Timedelta(hours=off)
+    df = df.rename(columns={"tick_volume": "volume"})
+    return df[["time", "open", "high", "low", "close", "volume", "spread"]].reset_index(drop=True)
+
+
+def account() -> dict:
+    mt5 = connect()
+    info = mt5.account_info()
+    if info is None:
+        raise RuntimeError(f"No account info from MT5: {mt5.last_error()}")
+    modes = {getattr(mt5, "ACCOUNT_TRADE_MODE_DEMO", 0): "DEMO",
+             getattr(mt5, "ACCOUNT_TRADE_MODE_CONTEST", 1): "CONTEST",
+             getattr(mt5, "ACCOUNT_TRADE_MODE_REAL", 2): "REAL"}
+    return {"login": info.login, "server": info.server, "currency": info.currency,
+            "trade_mode": modes.get(info.trade_mode, "UNKNOWN"), "balance": float(info.balance),
+            "equity": float(info.equity), "margin_free": float(info.margin_free),
+            "leverage": info.leverage}
+
+
+def positions(s: Settings, only_ours: bool = True) -> list:
+    mt5 = connect()
+    out = []
+    for p in mt5.positions_get() or ():
+        if only_ours and p.magic != s.magic:
+            continue
+        out.append({"ticket": p.ticket, "symbol": p.symbol, "our_symbol": our_symbol(p.symbol, s),
+                    "action": "BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL",
+                    "lots": float(p.volume), "entry": float(p.price_open),
+                    "sl": float(p.sl) or None, "tp": float(p.tp) or None,
+                    "profit": float(p.profit), "comment": p.comment,
+                    "opened": _utc(p.time, s).isoformat()})
+    return out
+
+
+def _utc(server_ts: int, s: Settings) -> datetime:
+    """MT5 stamps positions and deals in broker server time; convert to real UTC."""
+    return datetime.fromtimestamp(server_ts - server_offset_hours(s) * 3600, timezone.utc)
+
+
+def _today_window(s: Settings):
+    """Today 00:00 UTC to now, expressed in server time as MT5's history functions expect."""
+    off = timedelta(hours=server_offset_hours(s))
+    now = datetime.now(timezone.utc)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight + off, now + off + timedelta(hours=1)
+
+
+def day_start_balance(acc: dict, s: Settings) -> float:
+    """Balance at 00:00 UTC = current balance minus today's closed results."""
+    mt5 = connect()
+    deals = mt5.history_deals_get(*_today_window(s)) or ()
+    today = sum(float(d.profit) + float(getattr(d, "commission", 0)) + float(getattr(d, "swap", 0))
+                for d in deals if d.type in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL))
+    return acc["balance"] - today
+
+
+def today_deals(s: Settings) -> list:
+    mt5 = connect()
+    out = []
+    for d in mt5.history_deals_get(*_today_window(s)) or ():
+        if d.magic != s.magic or d.entry != getattr(mt5, "DEAL_ENTRY_OUT", 1):
+            continue
+        out.append({"ticket": d.ticket, "symbol": d.symbol, "lots": float(d.volume),
+                    "price": float(d.price), "profit": float(d.profit) + float(getattr(d, "commission", 0)),
+                    "comment": d.comment,
+                    "time": _utc(d.time, s).isoformat()})
+    return out
+
+
+def _filling(mt5, flags: int) -> int:
+    if flags & 1:
+        return mt5.ORDER_FILLING_FOK
+    if flags & 2:
+        return mt5.ORDER_FILLING_IOC
+    return mt5.ORDER_FILLING_RETURN
+
+
+def place_order(symbol: str, action: str, lot: float, sl_distance: float,
+                tp_distance: Optional[float], s: Settings, comment: str = "ScalpForge") -> dict:
+    """Market order with SL/TP measured from the live fill side. Never raises on refusal."""
+    mt5 = connect()
+    meta = symbol_meta(symbol, s)
+    sym = meta["broker"]
+    tick = mt5.symbol_info_tick(sym)
+    if tick is None:
+        return {"success": False, "reason": f"No price for {sym}"}
+    action = action.upper()
+    price = tick.ask if action == "BUY" else tick.bid
+    sign = 1 if action == "BUY" else -1
+    d = meta["digits"]
+    sl = round(price - sign * sl_distance, d)
+    tp = round(price + sign * tp_distance, d) if tp_distance else 0.0
+    spread_pts = (tick.ask - tick.bid) / meta["point"]
+
+    acc = account()
+    decision = risk_guard.check_order(
+        symbol=symbol, action=action, lot=lot, price=price, stop_loss=sl,
+        spread_points=spread_pts, point=meta["point"], account=acc,
+        open_positions=positions(s), day_start_balance=day_start_balance(acc, s), settings=s)
+    if not decision:
+        if decision.trip_kill_switch:
+            set_kill_switch(True, decision.reason)
+        return {"success": False, "reason": decision.reason}
+
+    result = mt5.order_send({
+        "action": mt5.TRADE_ACTION_DEAL, "symbol": sym, "volume": float(lot),
+        "type": mt5.ORDER_TYPE_BUY if action == "BUY" else mt5.ORDER_TYPE_SELL,
+        "price": price, "sl": float(sl), "tp": float(tp), "deviation": DEVIATION_POINTS,
+        "magic": s.magic, "comment": comment[:31], "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": _filling(mt5, meta["filling_mode"]),
+    })
+    if result is None:
+        return {"success": False, "reason": f"order_send failed: {mt5.last_error()}"}
+    if result.retcode != TRADE_RETCODE_DONE:
+        return {"success": False, "reason": f"Broker rejected: {result.retcode} {result.comment}"}
+    return {"success": True, "ticket": result.order, "price": result.price, "symbol": sym,
+            "action": action, "lots": float(lot), "sl": sl, "tp": tp or None}
+
+
+def close_position(p: dict, s: Settings, comment: str = "ScalpForge close") -> bool:
+    mt5 = connect()
+    meta = symbol_meta(p["our_symbol"], s)
+    tick = mt5.symbol_info_tick(p["symbol"])
+    if tick is None:
+        return False
+    is_buy = p["action"] == "BUY"
+    r = mt5.order_send({
+        "action": mt5.TRADE_ACTION_DEAL, "symbol": p["symbol"], "volume": p["lots"],
+        "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY, "position": p["ticket"],
+        "price": tick.bid if is_buy else tick.ask, "deviation": DEVIATION_POINTS,
+        "magic": s.magic, "comment": comment[:31], "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": _filling(mt5, meta["filling_mode"]),
+    })
+    return r is not None and r.retcode == TRADE_RETCODE_DONE
+
+
+def close_all(s: Settings) -> dict:
+    """Close every open ScalpForge position (magic number) at market."""
+    closed, errors = [], []
+    for p in positions(s):
+        (closed if close_position(p, s, "ScalpForge kill") else errors).append(p["ticket"])
+    return {"closed": closed, "errors": errors}

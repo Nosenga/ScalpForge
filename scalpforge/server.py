@@ -21,6 +21,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import controls as ctl
+from . import strategy_select as ss
 from . import mt5_link
 from .bot import Bot
 from .config import KILL_FILE, REPORTS_DIR, STATIC_DIR, kill_switch_on, set_kill_switch
@@ -121,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(_status())
         if path == "/api/backtest":
             return self._json(_backtest())
+        if path == "/api/strategies":
+            return self._json({"source": BOT.strategy_source, "allowed_symbols": BOT.settings.allowed_symbols,
+                               "enabled": [j["key"] for j in BOT.jobs],
+                               "catalog": ss.catalog([j["key"] for j in BOT.jobs], BOT.settings)})
         if path == "/":
             path = "/index.html"
         name = os.path.basename(path)          # flat static folder, no traversal
@@ -152,6 +157,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": str(e)}, 400)
             BOT.set_controls(c)
             return self._json({"ok": True, "controls": ctl.asdict(c)})
+        elif path == "/api/strategies":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 10_000:
+                    raise ValueError("Request too large")
+                data = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(data, dict):
+                    raise ValueError("Expected an object")
+                keys = ss.validate(data.get("strategies"), BOT.settings)
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._json({"ok": False, "error": str(e)}, 400)
+            BOT.set_strategies(keys)
+            return self._json({"ok": True, "strategies": [j["key"] for j in BOT.jobs]})
         elif path == "/api/telegram/test":
             if not BOT.tg.enabled:
                 return self._json({"ok": False, "error": "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"}, 400)

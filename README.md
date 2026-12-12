@@ -81,6 +81,7 @@ The bot only touches positions with its magic number (880088), so your manual tr
 - Local only (`127.0.0.1:8765`), opens in your browser on start
 - Activity panel shows the signals it would take, even in watch-only mode
 - Kill switch, Telegram test button, and a "not proven" label on any strategy you turn on
+- **Strategies** panel: tick which strategy runs on which symbol and timeframe, with each one's backtest score and best fit
 - **Trade settings** panel: take profit in pips, lot size, lot cap, max open trades and max trades per day, saved in `state/controls.json` (see below)
 
 ### 🧪 Research
@@ -114,6 +115,7 @@ ScalpForge/
 │   ├── config.py       # .env settings, kill switch file
 │   ├── risk_guard.py   # the hard safety rules (pure Python, tested)
 │   ├── controls.py     # dashboard trade settings, clamped to the hard limits
+│   ├── strategy_select.py  # which strategies run (dashboard), with backtest scores
 │   ├── mt5_link.py     # MT5 connection, candles, orders, close-all
 │   ├── strategies.py   # the five scalping strategies
 │   ├── backtest.py     # candle backtester with real bid/ask spread
@@ -173,12 +175,9 @@ About 1 minute; `--refresh` downloads fresh candles.
 
 ### Turning a strategy on (demo forward test)
 
-In `.env`, add jobs as `strategy:SYMBOL:TF` and, only if you want orders sent, set `TRADING_ENABLED=true`. Each job uses the parameters the backtest picked for it. The least bad on the last run were gold breakouts:
+Open the **Strategies** panel on the dashboard. Every strategy is listed with what it is built for, its held-out backtest score on each symbol and timeframe (trades, win %, average R, verdict) and its best fit. Tick the symbol/timeframe rows you want and press **Save strategies**. The choice is saved in `state/strategies.json` and applies on the next candle, no restart needed. Only symbols in `ALLOWED_SYMBOLS` can be ticked. Switching a strategy off leaves its open trades alone; they still get their stop, target and time exit.
 
-```
-STRATEGIES=donchian_break:XAUUSD:M5,donchian_break:XAUUSD:M1
-TRADING_ENABLED=true
-```
+`STRATEGIES` in `.env` is only the starting list before you first save on the dashboard. Orders are only sent with `TRADING_ENABLED=true` in `.env`.
 
 Leave `TRADING_ENABLED=false` first for a day to see the signals it would take in the Activity panel.
 

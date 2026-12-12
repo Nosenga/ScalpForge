@@ -53,6 +53,18 @@
   .ctl-grid .label { font-size:.75rem; margin-bottom:.35rem; }
   .ctl-hint { color:var(--text-3); font-size:.7rem; margin-top:.3rem; }
   .ctl-warn { margin:1rem 0 0; display:none; }
+  .st-grid { display:grid; gap:1rem; grid-template-columns:1fr; }
+  @media (min-width:1280px) { .st-grid { grid-template-columns:repeat(2,1fr); } }
+  .st-card { padding:1rem; min-width:0; }
+  .st-head { display:flex; justify-content:space-between; gap:.75rem; align-items:flex-start; }
+  .st-name { font-weight:700; }
+  .st-name .mono { color:var(--text-3); font-weight:400; font-size:.75rem; margin-left:.4rem; }
+  .st-about { color:var(--text-2); font-size:.8125rem; margin:.35rem 0 .6rem; }
+  .st-best { font-size:.8125rem; color:var(--text-2); margin-bottom:.6rem; }
+  .st-card .table td, .st-card .table th { padding:.4rem .5rem; font-size:.75rem; }
+  .st-card input[type=checkbox] { accent-color:var(--blue); width:1rem; height:1rem; cursor:pointer; }
+  .st-card input[type=checkbox]:disabled { cursor:not-allowed; opacity:.4; }
+  .st-card tr.on td { background:rgba(59,130,246,.07); }
 </style>
 </head>
 <body>
@@ -153,6 +165,24 @@
     </div>
     <div class="risk-box ctl-warn" id="ctlWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Pip target is on.</b> This replaces the take profit the backtest tested (a multiple of the stop, based on ATR), so live results can differ from the backtest. The stop loss still comes from the strategy and is always sent.</span></div>
     <p class="foot-note">These can only be set inside the hard limits in .env (MAX_LOT, MAX_POSITIONS). Demo only, the 2% daily loss stop, the stop loss and the spread filter can't be changed here.</p>
+  </section>
+
+  <!-- Strategies -->
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Strategies
+      </h2>
+      <div class="controls">
+        <span class="text-3" style="font-size:.8125rem" id="stState"></span>
+        <button class="btn btn-ghost" id="stReset">Undo changes</button>
+        <button class="btn btn-primary" id="stSave">Save strategies</button>
+      </div>
+    </div>
+    <div class="tile hist">Tick the symbol and timeframe each strategy should trade. Scores are from the held-out backtest (newest 30% of history, real spread): <b>Avg R</b> is profit per trade in units of the amount risked, and above 0 means it made money on that test. "Best fit" is the symbol and timeframe that scored highest with 30+ trades. Symbols greyed out are not in ALLOWED_SYMBOLS in .env.</div>
+    <div class="st-grid" id="stGrid"><div class="skeleton" style="height:160px"></div></div>
+    <p class="foot-note" id="stNote"></p>
   </section>
 
   <!-- Positions -->
@@ -309,7 +339,7 @@ async function refresh() {
       <td class="text-2 wrap" style="font-size:.75rem">SL ${j.params.sl_atr}×ATR · RR ${j.params.rr} · ${j.params.spread_frac >= 1 ? 'no filter' : 'spr ≤ ' + Math.round(j.params.spread_frac * 100) + '% SL'} · ${esc(j.params.session)}</td>
       <td class="num ${cls(j.test_avg_r)}">${j.test_avg_r == null ? '–' : signed(j.test_avg_r, 3)}</td>
       <td>${j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="empty">No jobs. Add STRATEGIES=strategy:SYMBOL:TF to .env and restart.</td></tr>';
+    : '<tr><td colspan="4" class="empty">No strategies on. Tick one in the Strategies panel below and save.</td></tr>';
   const ev = Object.entries(s.last_eval || {}).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
   $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev} ` : 'Waiting for the first check… ') + (s.jobs.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
 
@@ -405,7 +435,62 @@ refresh = async function () {
   } catch {}
 };
 
-refresh(); loadBacktest();
+// ---- strategies panel
+let stData = null, stDirty = false;
+const VERDICT = {'passed': 'badge-green', 'positive, not proven': 'badge-yellow', 'break-even': 'badge-blue', 'too few trades': 'badge-blue', 'no data': 'badge-blue', 'losing': 'badge-red'};
+function stChecked() { return [...document.querySelectorAll('#stGrid input[type=checkbox]:checked')].map(x => x.value); }
+function renderStrategies() {
+  const d = stData;
+  if (!d) return;
+  const on = new Set(d.enabled);
+  $('stGrid').innerHTML = d.catalog.map(st => {
+    const b = st.best;
+    const best = b ? `Best fit: <b class="mono">${esc(b.symbol)} ${esc(b.tf)}</b> · <span class="${cls(b.avg_r)}">${signed(b.avg_r, 3)}R</span> per trade · ${num(b.win_pct, 1)}% wins`
+                   : 'No backtest with 30+ trades yet';
+    const rows = st.combos.map(c => `<tr class="${on.has(c.key) ? 'on' : ''}">
+        <td><input type="checkbox" value="${esc(c.key)}" ${on.has(c.key) ? 'checked' : ''} ${c.allowed || on.has(c.key) ? '' : 'disabled'} title="${c.allowed ? 'Trade ' + esc(c.symbol + ' ' + c.tf) : esc(c.symbol) + ' is not in ALLOWED_SYMBOLS'}"></td>
+        <td class="mono">${esc(c.symbol)}</td><td>${esc(c.tf)}</td>
+        <td class="num">${c.trades ?? '–'}</td><td class="num">${num(c.win_pct, 1)}</td>
+        <td class="num ${cls(c.avg_r)}">${c.avg_r === null ? '–' : signed(c.avg_r, 3)}</td>
+        <td><span class="badge ${VERDICT[c.verdict] || 'badge-blue'}">${esc(c.verdict)}</span></td></tr>`).join('');
+    return `<div class="tile st-card">
+      <div class="st-head"><div class="st-name">${esc(st.title)}<span class="mono">${esc(st.name)}</span></div>
+        ${st.passed ? '<span class="badge badge-green">has a candidate</span>' : '<span class="badge badge-red">not proven</span>'}</div>
+      <div class="st-about">${esc(st.about)}</div>
+      <div class="st-best">${best}</div>
+      <div class="table-wrap"><table class="table"><thead><tr><th></th><th>Symbol</th><th>TF</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Avg R</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </div>`;
+  }).join('');
+  document.querySelectorAll('#stGrid input[type=checkbox]').forEach(x => x.addEventListener('change', () => {
+    stDirty = true; x.closest('tr').classList.toggle('on', x.checked);
+    $('stState').textContent = `Unsaved: ${stChecked().length} selected`;
+  }));
+  $('stState').textContent = `${d.enabled.length} running`;
+  $('stNote').textContent = d.source === '.env'
+    ? 'Started from STRATEGIES in .env. Once you save here, the dashboard list is used and .env STRATEGIES is ignored.'
+    : 'Saved on the dashboard (state/strategies.json). Changes apply on the next candle; open trades keep their stop, target and time exit.';
+}
+async function loadStrategies() {
+  try { stData = await (await fetch('/api/strategies')).json(); stDirty = false; renderStrategies(); }
+  catch { $('stGrid').innerHTML = '<div class="empty">Could not load strategies</div>'; }
+}
+$('stReset').onclick = () => { renderStrategies(); stDirty = false; $('stState').textContent = 'Changes undone'; };
+$('stSave').onclick = async () => {
+  const keys = stChecked(), btn = $('stSave');
+  if (keys.some(k => !stData.catalog.some(st => st.combos.some(c => c.key === k && c.candidate)))
+      && !confirm('Some ticked strategies did NOT pass the held-out backtest. On demo they are a forward test only. Save anyway?')) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/strategies', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify({strategies: keys})});
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(b.error || r.statusText);
+    toast(`Strategies saved: ${b.strategies.length} running`, 'success');
+    await loadStrategies(); refresh();
+  } catch (e) { toast(e.message, 'error'); $('stState').textContent = 'Not saved: ' + e.message; }
+  finally { btn.disabled = false; }
+};
+
+refresh(); loadBacktest(); loadStrategies();
 setInterval(refresh, 3000);
 </script>
 <script src="/static/cryptoforge-candles.js"></script>

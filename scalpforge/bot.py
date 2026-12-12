@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from . import controls as ctl
 from . import ml_filter, mt5_link
 from . import notifier as tg
+from . import strategy_select as ss
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
 from .strategies import STRATEGIES, signals
@@ -77,8 +78,9 @@ class Bot:
     # ------------------------------------------------------------ setup
     def _load_jobs(self):
         bt = backtest_params()
-        self.jobs = []
-        for key in self.settings.strategies:
+        keys, self.strategy_source = ss.load(self.settings)
+        jobs = []
+        for key in keys:
             parts = key.split(":")
             if len(parts) != 3 or parts[0] not in STRATEGIES or parts[2].upper() not in TF_MINUTES:
                 self.log("error", f"Ignored bad STRATEGIES entry '{key}' (use strategy:SYMBOL:M1|M5)")
@@ -86,12 +88,26 @@ class Bot:
             name, sym, tf = parts[0], parts[1].upper(), parts[2].upper()
             k = f"{name}:{sym}:{tf}"
             info = bt.get(k, {})
-            self.jobs.append({"key": k, "strategy": name, "symbol": sym, "tf": tf,
+            jobs.append({"key": k, "strategy": name, "symbol": sym, "tf": tf,
                               "params": info.get("params", dict(DEFAULT)),
                               "candidate": info.get("candidate", False),
                               "test_avg_r": info.get("test_avg_r"), "test_trades": info.get("test_trades")})
             if not info.get("candidate"):
                 self.log("warn", f"{k} did NOT pass the held-out backtest; on a demo account this is a forward test only")
+        self.jobs = jobs                 # swapped in one step; the loop keeps iterating its old list safely
+
+    def set_strategies(self, keys):
+        """Apply and save the strategy list picked on the dashboard (already validated)."""
+        old = {j["key"] for j in self.jobs}
+        ss.save(keys)
+        self._load_jobs()
+        new = {j["key"] for j in self.jobs}
+        added, removed = sorted(new - old), sorted(old - new)
+        msg = ("Strategies changed: " + (f"on {', '.join(added)}" if added else "")
+               + ("; " if added and removed else "") + (f"off {', '.join(removed)}" if removed else "")
+               if added or removed else "Strategies saved (no change)")
+        self.log("info", msg + ". Open trades keep their stop, target and time exit.")
+        self.tg.send(tg.plain("🧩", f"{msg}\nRunning: {', '.join(sorted(new)) or 'none'}"))
 
     def _load_ml(self):
         if not self.settings.ml_filter:
@@ -209,15 +225,23 @@ class Bot:
     def _time_exits(self):
         now = _now()
         for p in mt5_link.positions(self.settings):
-            job = next((j for j in self.jobs if p["comment"].startswith(self._tag(j))), None)
-            if job is None:
-                continue
+            tf = self._tf_from_comment(p.get("comment", ""))
+            if tf is None:
+                continue                 # not opened by a ScalpForge strategy
             held_min = (now - datetime.fromisoformat(p["opened"])).total_seconds() / 60
-            if held_min >= MAX_HOLD[job["tf"]] * TF_MINUTES[job["tf"]]:
+            if held_min >= MAX_HOLD[tf] * TF_MINUTES[tf]:
                 ok = mt5_link.close_position(p, self.settings, "SF time exit")
                 if not ok:
                     self.log("error", f"Time exit {p['our_symbol']} #{p['ticket']} FAILED")
                     self.tg.send(tg.plain("⚠️", f"Time exit FAILED for {p['our_symbol']} #{p['ticket']}"))
+
+    @staticmethod
+    def _tf_from_comment(comment: str):
+        """'SF RSI2 M5 ...' -> 'M5'. Works even after the strategy was switched off on the dashboard."""
+        parts = comment.split()
+        if len(parts) >= 3 and parts[0] == "SF" and parts[2] in TF_MINUTES:
+            return parts[2]
+        return None
 
     @staticmethod
     def _tag(job):

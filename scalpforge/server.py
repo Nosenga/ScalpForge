@@ -178,7 +178,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/bot/start":
             BOT.start()
         elif path == "/api/bot/stop":
-            BOT.stop()
+            by_hub = "telegram" in (self.headers.get("X-Paused-By") or "").lower()
+            BOT.stop("paused from Telegram (Forge Hub)" if by_hub else "paused on the dashboard")
         else:
             return self._send(404, b"not found", "text/plain")
         self._json({"ok": True})

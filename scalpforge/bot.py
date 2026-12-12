@@ -25,6 +25,7 @@ import threading
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
+from . import controls as ctl
 from . import ml_filter, mt5_link
 from . import notifier as tg
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
@@ -68,6 +69,7 @@ class Bot:
         self.last_refusal = {}            # reason -> time, so Telegram is not spammed
         self.last_check = None            # heartbeat: when the loop last finished a pass
         self.last_eval = {}               # job -> {"candle": ..., "result": ...}
+        self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
         self._load_jobs()
         self._load_ml()
@@ -106,6 +108,16 @@ class Bot:
         else:
             self.ml_state = "on"
             self.log("info", f"ML filter on: signals scoring below {self.ml['threshold']:.3f} are skipped")
+
+    def set_controls(self, c):
+        """Apply and save new dashboard trade settings (already validated)."""
+        ctl.save(c)
+        self.controls = c
+        tp = f"{c.tp_pips:g} pips" if c.tp_pips else "strategy exit"
+        msg = (f"Trade settings changed: lot {c.lot} (cap {c.lot_cap}), max {c.max_open} open, "
+               f"{c.max_trades_day} trades/day, take profit {tp}")
+        self.log("info", msg)
+        self.tg.send(tg.plain("⚙️", msg))
 
     def log(self, kind: str, msg: str, **extra):
         e = {"time": _now().isoformat(timespec="seconds"), "kind": kind, "msg": msg, **extra}
@@ -248,15 +260,23 @@ class Bot:
                 self.log("skip", f"{job['key']} {action}: ML score {p_win:.2f} below {self.ml['threshold']:.2f}")
                 return
         spread = meta["spread"]
+        c = self.controls
+        tp_dist = float(sig["tp"])
+        if c.tp_pips:
+            tp_dist = c.tp_pips * ctl.pip_size(job["symbol"], meta["point"])
+            if tp_dist <= 2 * spread * meta["point"]:
+                self.log("skip", f"{job['key']} {action}: {c.tp_pips:g}-pip target is not more than twice the "
+                                 f"spread ({spread} pts)")
+                return
         if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
             self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
             return
         if not s.trading_enabled or kill_switch_on():
-            self.log("watch", f"{job['key']} would {action} (SL {sig['sl']:.5g}, TP {sig['tp']:.5g}); "
+            self.log("watch", f"{job['key']} would {action} (SL {sig['sl']:.5g}, TP {tp_dist:.5g}); "
                               f"not sent: {'kill switch on' if kill_switch_on() else 'trading off'}")
             return
-        res = mt5_link.place_order(job["symbol"], action, s.lot, float(sig["sl"]), float(sig["tp"]), s,
-                                   comment=self._tag(job))
+        res = mt5_link.place_order(job["symbol"], action, c.lot, float(sig["sl"]), tp_dist, s,
+                                   comment=self._tag(job), controls=c)
         if res["success"]:
             self.log("order", f"{job['key']} {action} {res['lots']} @ {res['price']} SL {res['sl']} TP {res['tp']}",
                      ticket=res["ticket"])

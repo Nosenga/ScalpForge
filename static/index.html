@@ -47,6 +47,12 @@
   .kv { display:grid; grid-template-columns:7.5rem minmax(0,1fr); gap:.6rem 1rem; font-size:.8125rem; }
   .kv span:nth-child(odd) { color:var(--text-3); }
   .kv span:nth-child(even) { text-align:right; }
+  .ctl-grid { display:grid; gap:1rem; grid-template-columns:1fr; }
+  @media (min-width:640px) { .ctl-grid { grid-template-columns:repeat(2,1fr); } }
+  @media (min-width:1024px) { .ctl-grid { grid-template-columns:repeat(5,1fr); } }
+  .ctl-grid .label { font-size:.75rem; margin-bottom:.35rem; }
+  .ctl-hint { color:var(--text-3); font-size:.7rem; margin-top:.3rem; }
+  .ctl-warn { margin:1rem 0 0; display:none; }
 </style>
 </head>
 <body>
@@ -124,6 +130,30 @@
       <div class="kv" id="limits"></div>
     </section>
   </div>
+
+  <!-- Trade settings -->
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        Trade settings
+      </h2>
+      <div class="controls">
+        <span class="text-3" style="font-size:.8125rem" id="ctlState">Saved settings apply from the next signal</span>
+        <button class="btn btn-ghost" id="ctlReset">Undo changes</button>
+        <button class="btn btn-primary" id="ctlSave">Save settings</button>
+      </div>
+    </div>
+    <div class="ctl-grid">
+      <div><label class="label" for="cTp">Take profit (pips)</label><input class="input mono" id="cTp" type="number" min="0" step="1"><div class="ctl-hint" id="hTp">0 = the strategy's tested exit</div></div>
+      <div><label class="label" for="cLot">Lot size per trade</label><input class="input mono" id="cLot" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hLot"></div></div>
+      <div><label class="label" for="cCap">Lot cap</label><input class="input mono" id="cCap" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hCap"></div></div>
+      <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="ctl-hint" id="hOpen"></div></div>
+      <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="ctl-hint">counted from 00:00 UTC (02:00 your time)</div></div>
+    </div>
+    <div class="risk-box ctl-warn" id="ctlWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Pip target is on.</b> This replaces the take profit the backtest tested (a multiple of the stop, based on ATR), so live results can differ from the backtest. The stop loss still comes from the strategy and is always sent.</span></div>
+    <p class="foot-note">These can only be set inside the hard limits in .env (MAX_LOT, MAX_POSITIONS). Demo only, the 2% daily loss stop, the stop loss and the spread filter can't be changed here.</p>
+  </section>
 
   <!-- Positions -->
   <section class="section glass">
@@ -234,6 +264,7 @@ async function refresh() {
   let s;
   try { s = await (await fetch('/api/status')).json(); }
   catch { $('liveDot').className = 'status-dot status-dot-red'; $('liveText').textContent = 'Offline'; $('meta').textContent = 'ScalpForge is not running.'; return; }
+  window.__lastStatus = s;
   running = s.bot_running;
   const ok = s.mt5 === 'connected', a = s.account, L = s.limits;
 
@@ -242,7 +273,7 @@ async function refresh() {
   $('botBtn').textContent = running ? 'Pause bot' : 'Start bot';
   $('resetBtn').style.display = s.kill_switch ? '' : 'none';
   $('meta').textContent = (s.jobs.length ? s.jobs.length + ' job' + (s.jobs.length > 1 ? 's' : '') : 'No jobs')
-    + ` · lot ${L.lot} · max ${L.max_positions} positions · daily stop ${L.max_daily_loss_pct}%`
+    + ` · lot ${s.controls.lot} · max ${s.controls.max_open} open · ${s.controls.max_trades_day}/day · TP ${s.controls.tp_pips ? s.controls.tp_pips + ' pips' : 'strategy'} · daily stop ${L.max_daily_loss_pct}%`
     + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "experiment" ? "EXPERIMENT" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
     + ` · Telegram ${s.telegram ? (s.telegram_error ? 'error' : 'on') : 'off'}`
     + (a ? ` · ${a.server}` : '');
@@ -285,8 +316,8 @@ async function refresh() {
   const caps = Object.entries(L.max_spread_points).map(([k, v]) => `${k} ${v}`).join(', ');
   $('limits').innerHTML = [
     ['Account type', '<span class="badge badge-blue">DEMO only</span>'],
-    ['Lot per trade', `<span class="mono">${L.lot}</span> <span class="text-3">(cap ${L.max_lot})</span>`],
-    ['Open positions', `max <span class="mono">${L.max_positions}</span>, one per symbol`],
+    ['Lot (hard cap)', `<span class="mono">${s.controls.lot}</span> <span class="text-3">(MAX_LOT ${s.hard_limits.max_lot})</span>`],
+    ['Open positions', `max <span class="mono">${s.controls.max_open}</span> of ${s.hard_limits.max_open}, one per symbol`],
     ['Daily loss stop', `<span class="mono">${L.max_daily_loss_pct}%</span> → kill switch + close all`],
     ['Stop loss', 'required on every order'],
     ['Spread filter', `≤ ${Math.round(L.max_spread_sl_frac * 100)}% of the stop` + (caps ? `<br><span class="text-3 mono" style="font-size:.7rem">${esc(caps)} pts</span>` : '')],
@@ -336,6 +367,43 @@ async function loadBacktest() {
   renderBacktest();
 }
 $('btFilter').onchange = renderBacktest;
+
+// ---- trade settings form
+const CTL = {cTp: 'tp_pips', cLot: 'lot', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day'};
+let ctlSaved = null, ctlDirty = false;
+function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; ctlDirty = false; ctlWarn(); }
+function ctlWarn() { $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; }
+function ctlHints(s) {
+  const h = s.hard_limits, pips = Object.entries(s.pip_sizes || {}).filter(([, v]) => v).map(([k, v]) => `1 pip on ${k} = ${v}`).join(' · ');
+  $('hTp').textContent = '0 = strategy exit' + (pips ? ' · ' + pips : '');
+  $('hLot').textContent = `0.01 up to the lot cap`;
+  $('hCap').textContent = `hard limit ${h.max_lot} (MAX_LOT in .env)`;
+  $('hOpen').textContent = `hard limit ${h.max_open} (MAX_POSITIONS)`;
+  $('cCap').max = h.max_lot; $('cLot').max = h.max_lot; $('cOpen').max = h.max_open; $('cDay').max = h.max_trades_day;
+}
+Object.keys(CTL).forEach(id => $(id).addEventListener('input', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); }));
+$('ctlReset').onclick = () => { if (ctlSaved) fillControls(ctlSaved); $('ctlState').textContent = 'Changes undone'; };
+$('ctlSave').onclick = async () => {
+  const body = {}; for (const [id, k] of Object.entries(CTL)) body[k] = $(id).value === '' ? null : Number($(id).value);
+  const btn = $('ctlSave'); btn.disabled = true;
+  try {
+    const r = await fetch('/api/controls', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(b.error || r.statusText);
+    ctlSaved = b.controls; fillControls(ctlSaved);
+    $('ctlState').textContent = 'Saved · applies from the next signal';
+    toast('Trade settings saved', 'success'); refresh();
+  } catch (e) { toast(e.message, 'error'); $('ctlState').textContent = 'Not saved: ' + e.message; }
+  finally { btn.disabled = false; }
+};
+const _refresh = refresh;
+refresh = async function () {
+  await _refresh();
+  try {
+    const s = window.__lastStatus;
+    if (s && s.controls) { ctlHints(s); if (!ctlDirty) { ctlSaved = s.controls; fillControls(s.controls); } }
+  } catch {}
+};
 
 refresh(); loadBacktest();
 setInterval(refresh, 3000);

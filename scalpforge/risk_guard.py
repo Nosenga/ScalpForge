@@ -36,7 +36,9 @@ class Decision:
 def check_order(symbol: str, action: str, lot: float, price: float,
                 stop_loss: Optional[float], spread_points: float, point: float,
                 account: dict, open_positions: list, day_start_balance: float,
-                settings: Settings, kill_on: Optional[bool] = None) -> Decision:
+                settings: Settings, kill_on: Optional[bool] = None,
+                controls=None, trades_today: int = 0) -> Decision:
+    """controls (dashboard settings) can only make the limits STRICTER than .env."""
     symbol = (symbol or "").upper()
     action = (action or "").upper()
     kill_on = kill_switch_on() if kill_on is None else kill_on
@@ -62,9 +64,14 @@ def check_order(symbol: str, action: str, lot: float, price: float,
 
     if lot <= 0 or lot > settings.max_lot:
         return Decision(False, f"Lot {lot} is above the MAX_LOT cap of {settings.max_lot}")
+    if controls is not None and lot > controls.lot_cap:
+        return Decision(False, f"Lot {lot} is above the dashboard lot cap of {controls.lot_cap}")
 
-    if len(open_positions) >= settings.max_positions:
-        return Decision(False, f"Already {len(open_positions)} open positions (max {settings.max_positions})")
+    max_open = settings.max_positions if controls is None else min(settings.max_positions, controls.max_open)
+    if len(open_positions) >= max_open:
+        return Decision(False, f"Already {len(open_positions)} open positions (max {max_open})")
+    if controls is not None and trades_today >= controls.max_trades_day:
+        return Decision(False, f"Already {trades_today} trades today (dashboard limit {controls.max_trades_day})")
     if any(str(p.get("our_symbol", p.get("symbol", ""))).upper() == symbol for p in open_positions):
         return Decision(False, f"A position on {symbol} is already open")
 

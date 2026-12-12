@@ -202,6 +202,13 @@ def today_deals(s: Settings) -> list:
     return out
 
 
+def trades_today(s: Settings) -> int:
+    """New ScalpForge trades opened since 00:00 UTC (entry deals with our magic number)."""
+    mt5 = connect()
+    return sum(1 for d in mt5.history_deals_get(*_today_window(s)) or ()
+               if d.magic == s.magic and d.entry == getattr(mt5, "DEAL_ENTRY_IN", 0))
+
+
 def closed_info(ticket: int) -> dict:
     """How a position ended: exit price, money result and why (SL, TP, bot/manual close)."""
     mt5 = connect()
@@ -230,7 +237,8 @@ def _filling(mt5, flags: int) -> int:
 
 
 def place_order(symbol: str, action: str, lot: float, sl_distance: float,
-                tp_distance: Optional[float], s: Settings, comment: str = "ScalpForge") -> dict:
+                tp_distance: Optional[float], s: Settings, comment: str = "ScalpForge",
+                controls=None) -> dict:
     """Market order with SL/TP measured from the live fill side. Never raises on refusal."""
     mt5 = connect()
     meta = symbol_meta(symbol, s)
@@ -250,7 +258,8 @@ def place_order(symbol: str, action: str, lot: float, sl_distance: float,
     decision = risk_guard.check_order(
         symbol=symbol, action=action, lot=lot, price=price, stop_loss=sl,
         spread_points=spread_pts, point=meta["point"], account=acc,
-        open_positions=positions(s), day_start_balance=day_start_balance(acc, s), settings=s)
+        open_positions=positions(s), day_start_balance=day_start_balance(acc, s), settings=s,
+        controls=controls, trades_today=trades_today(s) if controls is not None else 0)
     if not decision:
         if decision.trip_kill_switch:
             set_kill_switch(True, decision.reason)
@@ -316,7 +325,7 @@ def _locked(fn):
 
 
 for _name in ("connect", "server_offset_hours", "symbol_meta", "rates", "account", "positions",
-              "day_start_balance", "today_deals", "closed_info", "place_order", "close_position",
+              "day_start_balance", "today_deals", "trades_today", "closed_info", "place_order", "close_position",
               "close_all", "find_symbols"):
     if _name in globals():
         globals()[_name] = _locked(globals()[_name])

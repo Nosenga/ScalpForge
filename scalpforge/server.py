@@ -20,6 +20,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import controls as ctl
 from . import mt5_link
 from .bot import Bot
 from .config import KILL_FILE, REPORTS_DIR, STATIC_DIR, kill_switch_on, set_kill_switch
@@ -53,6 +54,8 @@ def _status() -> dict:
         "limits": {"max_lot": s.max_lot, "lot": s.lot, "max_positions": s.max_positions,
                    "max_daily_loss_pct": s.max_daily_loss_pct, "max_spread_sl_frac": s.max_spread_sl_frac,
                    "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
+        "controls": ctl.asdict(BOT.controls), "hard_limits": ctl.hard_limits(s),
+        "pip_sizes": {j["symbol"]: _pip(j["symbol"]) for j in BOT.jobs},
         "ml_filter": BOT.ml_state,
         "last_check": BOT.last_check, "last_eval": BOT.last_eval,
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
@@ -69,6 +72,13 @@ def _status() -> dict:
     except Exception as e:  # noqa: BLE001
         out["mt5"] = f"error: {e}"
     return out
+
+
+def _pip(symbol):
+    try:
+        return ctl.pip_size(symbol, mt5_link.symbol_meta(symbol, BOT.settings)["point"])
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _backtest() -> dict:
@@ -129,6 +139,19 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/reset-kill":
             set_kill_switch(False)
             BOT.log("info", "Kill switch reset")
+        elif path == "/api/controls":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 10_000:
+                    raise ValueError("Request too large")
+                data = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(data, dict):
+                    raise ValueError("Expected an object")
+                c = ctl.validate(data, BOT.settings)
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._json({"ok": False, "error": str(e)}, 400)
+            BOT.set_controls(c)
+            return self._json({"ok": True, "controls": ctl.asdict(c)})
         elif path == "/api/telegram/test":
             if not BOT.tg.enabled:
                 return self._json({"ok": False, "error": "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"}, 400)

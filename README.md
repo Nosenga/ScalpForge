@@ -23,6 +23,7 @@
 - [Trading Strategies](#-trading-strategies)
 - [Backtest Results](#-backtest-results)
 - [ML Filter](#-ml-filter-tested-did-not-pass)
+- [Trade Settings](#️-trade-settings-dashboard)
 - [Telegram Alerts](#-telegram-alerts)
 - [Security Notes](#-security-notes)
 
@@ -80,6 +81,7 @@ The bot only touches positions with its magic number (880088), so your manual tr
 - Local only (`127.0.0.1:8765`), opens in your browser on start
 - Activity panel shows the signals it would take, even in watch-only mode
 - Kill switch, Telegram test button, and a "not proven" label on any strategy you turn on
+- **Trade settings** panel: take profit in pips, lot size, lot cap, max open trades and max trades per day, saved in `state/controls.json` (see below)
 
 ### 🧪 Research
 - Held-out backtester and report (`python -m scalpforge.research`)
@@ -111,6 +113,7 @@ ScalpForge/
 ├── scalpforge/
 │   ├── config.py       # .env settings, kill switch file
 │   ├── risk_guard.py   # the hard safety rules (pure Python, tested)
+│   ├── controls.py     # dashboard trade settings, clamped to the hard limits
 │   ├── mt5_link.py     # MT5 connection, candles, orders, close-all
 │   ├── strategies.py   # the five scalping strategies
 │   ├── backtest.py     # candle backtester with real bid/ask spread
@@ -233,6 +236,22 @@ ML_FILTER_EXPERIMENT=true
 ```
 
 The model is saved to `state/ml_filter.pkl` by `python -m scalpforge.ml_filter` with its verdict; a model that passes needs only `ML_FILTER=true`.
+
+---
+
+## ⚙️ Trade Settings (dashboard)
+
+The **Trade settings** panel changes these without a restart. They are saved in `state/controls.json` and apply from the next signal:
+
+| Setting | Meaning | Bounded by |
+|---|---|---|
+| Take profit (pips) | Fixed target per trade. `0` keeps the strategy's own exit (a multiple of the stop) | 5000 pips; skipped if the target is under 2x the spread |
+| Lot size per trade | Size of each order | the lot cap |
+| Lot cap | Largest order the bot may send | `MAX_LOT` in `.env`, and never above 1.0 |
+| Max open trades | Open at once (one per symbol) | `MAX_POSITIONS` in `.env` |
+| Max trades per day | New entries since 00:00 UTC | 100 |
+
+A pip target replaces the exit that was backtested, so live results can differ from the reports. The stop loss always comes from the strategy. The dashboard can't change DEMO-only, the daily loss stop, the spread filter or the kill switch. To allow bigger lots, raise `MAX_LOT` in `.env` and restart.
 
 ---
 

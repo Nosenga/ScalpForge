@@ -66,6 +66,8 @@ class Bot:
         self.ml_state = "off"
         self.open_pos = None              # ticket -> position, to notice trades closing
         self.last_refusal = {}            # reason -> time, so Telegram is not spammed
+        self.last_check = None            # heartbeat: when the loop last finished a pass
+        self.last_eval = {}               # job -> {"candle": ..., "result": ...}
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
         self._load_jobs()
         self._load_ml()
@@ -171,6 +173,7 @@ class Bot:
         self._time_exits()
         for job in self.jobs:
             self._run_job(job)
+        self.last_check = _now()
 
     def _watch_closes(self, acc):
         """Notice ScalpForge positions that closed (SL, TP, time exit, manual) and report them in R."""
@@ -223,10 +226,19 @@ class Bot:
         if first_look:
             return                       # never act on a candle that closed before the bot started
         p = job["params"]
-        sig = signals(df.reset_index(drop=True), job["strategy"], p["sl_atr"], p["rr"], p["session"]).iloc[-1]
+        candle = f"{bar_time:%Y-%m-%d %H:%M} UTC"
+        sig = signals(df.reset_index(drop=True), job["strategy"], p["sl_atr"], p["rr"], "all").iloc[-1]
         if sig["signal"] == 0:
+            self.last_eval[job["key"]] = {"candle": candle, "result": "no signal"}
             return
         action = "BUY" if sig["signal"] > 0 else "SELL"
+        self.last_eval[job["key"]] = {"candle": candle, "result": f"{action} signal"}
+        in_session = signals(df.reset_index(drop=True), job["strategy"], p["sl_atr"], p["rr"],
+                             p["session"]).iloc[-1]["signal"] != 0
+        if not in_session:
+            self.log("skip", f"{job['key']} {action}: outside its trading hours ({p['session']}, "
+                             f"candle {bar_time:%H:%M} UTC)")
+            return
         meta = mt5_link.symbol_meta(job["symbol"], s)
         p_win = None
         if self.ml is not None:

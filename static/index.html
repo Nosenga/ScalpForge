@@ -254,6 +254,8 @@ async function refresh() {
   if (!ok) al += `<div class="risk-box danger">${ICON}<span>${esc(s.mt5)}</span></div>`;
   if (s.ml_filter === 'experiment') al += `<div class="risk-box">${ICON}<span><b>ML filter experiment.</b> This model failed its held-out test (it still lost money after spread, and did not help BTC). It is running on demo on purpose to see how it behaves live.</span></div>`;
   if (s.telegram_error) al += `<div class="risk-box">${ICON}<span>Telegram: ${esc(s.telegram_error)}</span></div>`;
+  if (running && s.last_check && (Date.now() - new Date(s.last_check)) > 120000)
+    al += `<div class="risk-box danger">${ICON}<span><b>Bot loop not responding</b> since ${fmtClock(s.last_check)}. Check MT5 is open, then restart ScalpForge.</span></div>`;
   if (s.last_error) al += `<div class="risk-box">${ICON}<span>${esc(s.last_error)}</span></div>`;
   $('alerts').innerHTML = al;
 
@@ -277,7 +279,8 @@ async function refresh() {
       <td class="num ${cls(j.test_avg_r)}">${j.test_avg_r == null ? '–' : signed(j.test_avg_r, 3)}</td>
       <td>${j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td></tr>`).join('')
     : '<tr><td colspan="4" class="empty">No jobs. Add STRATEGIES=strategy:SYMBOL:TF to .env and restart.</td></tr>';
-  $('jobsNote').textContent = s.jobs.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.';
+  const ev = Object.entries(s.last_eval || {}).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
+  $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev} ` : 'Waiting for the first check… ') + (s.jobs.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
 
   const caps = Object.entries(L.max_spread_points).map(([k, v]) => `${k} ${v}`).join(', ');
   $('limits').innerHTML = [

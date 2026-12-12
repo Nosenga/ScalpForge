@@ -21,7 +21,9 @@ from .config import Settings, set_kill_switch
 
 DEVIATION_POINTS = 10
 TRADE_RETCODE_DONE = 10009
-PROBE_SYMBOL = "EURUSD"
+PROBE_SYMBOLS = ("EURUSD", "XAUUSD", "BTCUSD")
+DEFAULT_OFFSET_HOURS = 2
+_probe_seen = {}
 
 _mt5 = None
 _offset_hours: Optional[int] = None
@@ -68,18 +70,36 @@ def timeframe(mt5, tf: str):
 
 
 def server_offset_hours(s: Settings) -> int:
-    """Hours to SUBTRACT from MT5 server time to get UTC (HFM: +2 winter, +3 summer)."""
+    """Hours to SUBTRACT from MT5 server time to get UTC (HFM: +2 winter, +3 summer).
+
+    Measured from a LIVE tick: the freshest of a few symbols (BTC trades at
+    weekends), and only once that tick has been seen to change, which proves
+    prices are arriving now. A stale Friday-close tick can otherwise line up
+    with a whole hour and give a wildly wrong offset (it did, on 2026-12-12).
+    Once measured it is kept for the life of the process.
+    Set MT5_SERVER_UTC_OFFSET_HOURS in .env to skip all this.
+    """
     global _offset_hours
     if s.server_utc_offset:
         return int(s.server_utc_offset)
+    if _offset_hours is not None:
+        return _offset_hours
     mt5 = connect()
-    tick = mt5.symbol_info_tick(broker_symbol(PROBE_SYMBOL, s))
-    if tick is not None and getattr(tick, "time", 0):
-        diff = tick.time - time.time()
-        hours = round(diff / 3600)
-        if abs(diff - hours * 3600) <= 120 and -12 <= hours <= 14:
-            _offset_hours = hours
-    return _offset_hours if _offset_hours is not None else 2
+    best = None
+    for name in PROBE_SYMBOLS:
+        tick = mt5.symbol_info_tick(broker_symbol(name, s))
+        if tick is not None and getattr(tick, "time", 0) and (best is None or tick.time > best[1]):
+            best = (name, tick.time)
+    if best is not None:
+        prev = _probe_seen.get(best[0])
+        _probe_seen[best[0]] = best[1]
+        if prev is not None and best[1] != prev:          # the tick moved: it is live
+            diff = best[1] - time.time()
+            hours = round(diff / 3600)
+            if abs(diff - hours * 3600) <= 120 and -12 <= hours <= 14:
+                _offset_hours = hours
+                return hours
+    return DEFAULT_OFFSET_HOURS
 
 
 def symbol_meta(symbol: str, s: Settings) -> dict:
@@ -274,3 +294,29 @@ def close_all(s: Settings) -> dict:
     for p in positions(s):
         (closed if close_position(p, s, "ScalpForge kill") else errors).append(p["ticket"])
     return {"closed": closed, "errors": errors}
+
+
+# ---------------------------------------------------------------- thread safety
+# The bot thread and the dashboard's web threads both talk to MT5. The
+# MetaTrader5 package is not built for calls from several threads at once, so
+# every public function here runs under one lock (re-entrant, so functions that
+# call each other are fine).
+import functools  # noqa: E402
+import threading  # noqa: E402
+
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        with _LOCK:
+            return fn(*a, **kw)
+    return wrapper
+
+
+for _name in ("connect", "server_offset_hours", "symbol_meta", "rates", "account", "positions",
+              "day_start_balance", "today_deals", "closed_info", "place_order", "close_position",
+              "close_all", "find_symbols"):
+    if _name in globals():
+        globals()[_name] = _locked(globals()[_name])

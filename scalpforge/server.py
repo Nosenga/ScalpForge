@@ -15,6 +15,8 @@ import json
 import mimetypes
 import os
 import socket
+import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -52,6 +54,7 @@ def _status() -> dict:
                    "max_daily_loss_pct": s.max_daily_loss_pct, "max_spread_sl_frac": s.max_spread_sl_frac,
                    "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
         "ml_filter": BOT.ml_state,
+        "last_check": BOT.last_check, "last_eval": BOT.last_eval,
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
         "jobs": BOT.jobs, "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "deals": [],
@@ -140,6 +143,25 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
 
+def _watchdog():
+    """Warn (log + Telegram) if the bot loop stops finishing passes while it should be running."""
+    from datetime import datetime, timezone
+    from . import notifier
+    warned = False
+    while True:
+        time.sleep(30)
+        if not BOT.running or BOT.last_check is None:
+            continue
+        stale = (datetime.now(timezone.utc) - BOT.last_check).total_seconds()
+        if stale > 180 and not warned:
+            BOT.log("error", f"Bot loop has not finished a check for {stale / 60:.0f} min (MT5 not answering?)")
+            BOT.tg.send(notifier.plain("⚠️", f"Bot loop stuck for {stale / 60:.0f} min. Check MT5 and restart ScalpForge."))
+            warned = True
+        elif stale <= 180 and warned:
+            BOT.log("info", "Bot loop is running again")
+            warned = False
+
+
 def main():
     global BOT, PORT
     BOT = Bot()
@@ -150,6 +172,7 @@ def main():
     print(f"Trading: {'ON (DEMO only)' if BOT.settings.trading_enabled else 'OFF, watch only'}; "
           f"kill switch {'ON' if kill_switch_on() else 'off'}; jobs: {[j['key'] for j in BOT.jobs] or 'none'}")
     BOT.start()
+    threading.Thread(target=_watchdog, name="scalpforge-watchdog", daemon=True).start()
     if os.getenv("SCALPFORGE_NO_BROWSER", "") == "":
         webbrowser.open(url)
     try:

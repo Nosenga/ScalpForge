@@ -29,6 +29,7 @@ from . import controls as ctl
 from . import ml_filter, mt5_link
 from . import notifier as tg
 from . import strategy_select as ss
+from .blues import TAG as BLUES_TAG, BluesRunner
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
 from .strategies import LIVE_ONLY, STRATEGIES, signals, touch_levels, touch_signal
@@ -74,6 +75,7 @@ class Bot:
         self.touch_fired = {}             # touch job -> forming candle it already acted on
         self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
+        self.blues = BluesRunner(self)    # Blues Chaser: own fast loop, off until switched on on the dashboard
         self._load_jobs()
         self._load_ml()
 
@@ -155,6 +157,7 @@ class Bot:
         self.running = True
         self._thread = threading.Thread(target=self._loop, name="scalpforge-bot", daemon=True)
         self._thread.start()
+        self.blues.start()
         mode = "ON (demo only)" if self.settings.trading_enabled else "OFF (watch only)"
         self.log("info", f"Bot started with {len(self.jobs)} strategy job(s); trading {mode}")
         jobs = ", ".join(j["key"] for j in self.jobs) or "none"
@@ -225,6 +228,8 @@ class Bot:
                 self.log("exit", f"Closed {p['action']} {p['our_symbol']} #{ticket} ({info['reason']}): "
                                  f"{r:+.2f}R, {info['profit']:+.2f} {acc['currency']}", profit=info["profit"], r=r,
                          job=job, ticket=ticket)
+                if str(p.get("comment", "")).startswith(BLUES_TAG) and info["profit"] >= 0:
+                    continue             # Blues Chaser skims many small wins: Telegram only hears about losses
                 self.tg.send(tg.closed(p["our_symbol"], p["action"], p["entry"], info["price"], r,
                                        info["profit"], acc["currency"], info["reason"]))
         self.open_pos = now
@@ -280,7 +285,7 @@ class Bot:
                 job = e.get("job")
                 if not job:
                     continue
-                st = out.setdefault(job, {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0, "slips": []})
+                st = out.setdefault(job, {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0, "profit": 0.0, "slips": []})
                 if e.get("kind") == "order":
                     st["orders"] += 1
                     if e.get("slip") is not None:
@@ -289,11 +294,13 @@ class Bot:
                     st["closed"] += 1
                     st["wins"] += float(e["r"]) > 0
                     st["sum_r"] += float(e["r"])
+                    st["profit"] += float(e.get("profit") or 0)
         for st in out.values():
             st["avg_r"] = round(st["sum_r"] / st["closed"], 3) if st["closed"] else None
             st["win_pct"] = round(100 * st["wins"] / st["closed"], 1) if st["closed"] else None
             st["avg_slip"] = round(sum(st["slips"]) / len(st["slips"]), 5) if st["slips"] else None
             st["sum_r"] = round(st["sum_r"], 2)
+            st["profit"] = round(st["profit"], 2)
             del st["slips"]
         self._stats_cache = (stamp, out)
         return out

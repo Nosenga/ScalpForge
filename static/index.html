@@ -129,7 +129,7 @@
           Strategy jobs
         </h2>
       </div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Held-out avg R</th><th>Backtest</th></tr></thead><tbody id="jobs"></tbody></table></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Held-out avg R</th><th>Backtest</th><th class="num">Live: closed · win % · avg R</th><th class="num">Avg slippage</th></tr></thead><tbody id="jobs"></tbody></table></div>
       <p class="foot-note" id="jobsNote"></p>
     </section>
     <section class="section glass">
@@ -338,8 +338,12 @@ async function refresh() {
   $('jobs').innerHTML = s.jobs.length ? s.jobs.map(j => `<tr><td class="mono">${esc(j.key)}</td>
       <td class="text-2 wrap" style="font-size:.75rem">SL ${j.params.sl_atr}×ATR · RR ${j.params.rr} · ${j.params.spread_frac >= 1 ? 'no filter' : 'spr ≤ ' + Math.round(j.params.spread_frac * 100) + '% SL'} · ${esc(j.params.session)}</td>
       <td class="num ${cls(j.test_avg_r)}">${j.test_avg_r == null ? '–' : signed(j.test_avg_r, 3)}</td>
-      <td>${j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="empty">No strategies on. Tick one in the Strategies panel below and save.</td></tr>';
+      <td>${j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td>
+      ${(() => { const L = (s.live_stats || {})[j.key];
+        return L && L.closed ? `<td class="num">${L.closed} · ${num(L.win_pct, 0)}% · <span class="${cls(L.avg_r)}">${signed(L.avg_r, 2)}R</span></td>`
+          : `<td class="num text-3">${L && L.orders ? L.orders + ' open' : 'no trades yet'}</td>`; })()}
+      <td class="num ${cls(-((s.live_stats || {})[j.key] || {}).avg_slip)}">${((s.live_stats || {})[j.key] || {}).avg_slip == null ? '–' : signed(-s.live_stats[j.key].avg_slip, 2)}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="empty">No strategies on. Tick one in the Strategies panel below and save.</td></tr>';
   const ev = Object.entries(s.last_eval || {}).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
   $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev} ` : 'Waiting for the first check… ') + (s.jobs.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
 

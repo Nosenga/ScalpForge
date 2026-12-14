@@ -37,7 +37,7 @@ def check_order(symbol: str, action: str, lot: float, price: float,
                 stop_loss: Optional[float], spread_points: float, point: float,
                 account: dict, open_positions: list, day_start_balance: float,
                 settings: Settings, kill_on: Optional[bool] = None,
-                controls=None, trades_today: int = 0) -> Decision:
+                controls=None, trades_today: int = 0, tag: Optional[str] = None) -> Decision:
     """controls (dashboard settings) can only make the limits STRICTER than .env."""
     symbol = (symbol or "").upper()
     action = (action or "").upper()
@@ -72,8 +72,13 @@ def check_order(symbol: str, action: str, lot: float, price: float,
         return Decision(False, f"Already {len(open_positions)} open positions (max {max_open})")
     if controls is not None and trades_today >= controls.max_trades_day:
         return Decision(False, f"Already {trades_today} trades today (dashboard limit {controls.max_trades_day})")
-    if any(str(p.get("our_symbol", p.get("symbol", ""))).upper() == symbol for p in open_positions):
-        return Decision(False, f"A position on {symbol} is already open")
+    # One position per symbol; with a strategy tag (order comment), one per symbol per strategy,
+    # so two strategies on the same symbol can be compared side by side (still within max_open).
+    same = [p for p in open_positions if str(p.get("our_symbol", p.get("symbol", ""))).upper() == symbol]
+    if tag:
+        same = [p for p in same if str(p.get("comment", "")).startswith(tag)]
+    if same:
+        return Decision(False, f"A position on {symbol} is already open" + (f" for {tag}" if tag else ""))
 
     if day_start_balance and day_start_balance > 0:
         equity = float(account.get("equity", account.get("balance", 0)))

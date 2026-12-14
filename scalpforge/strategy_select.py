@@ -19,7 +19,7 @@ import os
 import threading
 
 from .config import REPORTS_DIR, STATE_DIR, Settings
-from .strategies import STRATEGIES
+from .strategies import LIVE_ONLY, STRATEGIES
 
 PATH = os.path.join(STATE_DIR, "strategies.json")
 TIMEFRAMES = ("M1", "M5")
@@ -32,6 +32,7 @@ ABOUT = {
     "bb_revert": ("Range reversion", "Quiet, sideways markets: fades a close outside the Bollinger bands when RSI7 is extreme."),
     "donchian_break": ("Breakout", "Volatile moves: trades a close beyond the last 20 candles' high or low when ATR is above normal."),
     "rsi2_trend": ("Dip in a trend", "Strong trends: with the EMA200 trend, buys when RSI2 is under 10, sells when over 90."),
+    "donchian_touch": ("Breakout, enter on touch", "Same as the breakout, but enters the moment price breaks the level instead of waiting for the candle to close. Demo experiment: earlier entries, more fake-outs, real fills slip."),
     "london_orb": ("London open breakout", "Forex and gold at the London open: first break of the 06:00-06:59 UTC range, once a day."),
 }
 
@@ -42,7 +43,7 @@ def parse(key: str):
     if len(parts) != 3:
         return None
     name, sym, tf = parts[0].strip(), parts[1].strip().upper(), parts[2].strip().upper()
-    if name not in STRATEGIES or tf not in TIMEFRAMES or not sym.isalnum() or len(sym) > 20:
+    if (name not in STRATEGIES and name not in LIVE_ONLY) or tf not in TIMEFRAMES or not sym.isalnum() or len(sym) > 20:
         return None
     return name, sym, tf
 
@@ -122,8 +123,14 @@ def catalog(enabled: list, s: Settings) -> list:
                     "avg_r": _f(r.get("test_avg_r")), "t": _f(r.get("test_t")),
                     "total_r": _f(r.get("test_total_r")), "stress_avg_r": _f(r.get("stress_avg_r")),
                     "test_period": r.get("test_period", ""), "candidate": r.get("candidate") == "True"})
+    # live-only strategies were tested on 1-minute candles, not by the candle backtester
+    rows.setdefault("donchian_touch", []).append({
+        "key": "donchian_touch:XAUUSD:M5", "symbol": "XAUUSD", "tf": "M5",
+        "settings": "SL 2.5xATR, RR 2.0 (1-minute simulation, worst-case fills)", "trades": 499,
+        "win_pct": 40.7, "avg_r": 0.057, "t": 1.04, "total_r": 28.4, "stress_avg_r": 0.046,
+        "test_period": "2026-09-04 to 2026-12-11", "candidate": False})
     out = []
-    for name in STRATEGIES:
+    for name in [*STRATEGIES, *LIVE_ONLY]:
         combos = rows.get(name, [])
         # also list enabled combos that were never backtested (e.g. a coin added to .env later)
         for k in enabled:

@@ -31,7 +31,7 @@ from . import notifier as tg
 from . import strategy_select as ss
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
-from .strategies import STRATEGIES, signals
+from .strategies import LIVE_ONLY, STRATEGIES, signals, touch_levels, touch_signal
 
 TF_MINUTES = {"M1": 1, "M5": 5}
 
@@ -71,6 +71,7 @@ class Bot:
         self.last_refusal = {}            # reason -> time, so Telegram is not spammed
         self.last_check = None            # heartbeat: when the loop last finished a pass
         self.last_eval = {}               # job -> {"candle": ..., "result": ...}
+        self.touch_fired = {}             # touch job -> forming candle it already acted on
         self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
         self._load_jobs()
@@ -83,12 +84,15 @@ class Bot:
         jobs = []
         for key in keys:
             parts = key.split(":")
-            if len(parts) != 3 or parts[0] not in STRATEGIES or parts[2].upper() not in TF_MINUTES:
+            if len(parts) != 3 or parts[0] not in {**STRATEGIES, **LIVE_ONLY} or parts[2].upper() not in TF_MINUTES:
                 self.log("error", f"Ignored bad STRATEGIES entry '{key}' (use strategy:SYMBOL:M1|M5)")
                 continue
             name, sym, tf = parts[0], parts[1].upper(), parts[2].upper()
             k = f"{name}:{sym}:{tf}"
             info = bt.get(k, {})
+            if name in LIVE_ONLY:        # borrows the tested settings of its candle-close twin
+                twin = bt.get(f"{LIVE_ONLY[name]}:{sym}:{tf}", {})
+                info = {"params": twin.get("params", dict(DEFAULT)), "candidate": False}
             jobs.append({"key": k, "strategy": name, "symbol": sym, "tf": tf,
                               "params": info.get("params", dict(DEFAULT)),
                               "candidate": info.get("candidate", False),
@@ -217,8 +221,10 @@ class Bot:
                 side = 1 if p["action"] == "BUY" else -1
                 risk = abs(p["entry"] - p["sl"]) if p["sl"] else 0
                 r = (info["price"] - p["entry"]) * side / risk if risk else 0.0
+                job = self._job_for_comment(p.get("comment", ""))
                 self.log("exit", f"Closed {p['action']} {p['our_symbol']} #{ticket} ({info['reason']}): "
-                                 f"{r:+.2f}R, {info['profit']:+.2f} {acc['currency']}", profit=info["profit"], r=r)
+                                 f"{r:+.2f}R, {info['profit']:+.2f} {acc['currency']}", profit=info["profit"], r=r,
+                         job=job, ticket=ticket)
                 self.tg.send(tg.closed(p["our_symbol"], p["action"], p["entry"], info["price"], r,
                                        info["profit"], acc["currency"], info["reason"]))
         self.open_pos = now
@@ -244,13 +250,57 @@ class Bot:
             return parts[2]
         return None
 
-    @staticmethod
-    def _tag(job):
-        short = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
-                 "rsi2_trend": "RSI2", "london_orb": "ORB"}[job["strategy"]]
-        return f"SF {short} {job['tf']}"
+    SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
+             "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH"}
+
+    @classmethod
+    def _tag(cls, job):
+        return f"SF {cls.SHORT[job['strategy']]} {job['tf']}"
+
+    def _job_for_comment(self, comment: str):
+        """'SF DTOUCH M5' -> 'donchian_touch:XAUUSD:M5' while that job runs, else the comment itself."""
+        job = next((j for j in self.jobs if comment.startswith(self._tag(j))), None)
+        return job["key"] if job else comment
+
+    def live_stats(self) -> dict:
+        """Per job, from the activity log: closed trades, wins, avg R and avg entry slippage."""
+        path = os.path.join(STATE_DIR, "events.jsonl")
+        if not os.path.exists(path):
+            return {}
+        stamp = os.path.getmtime(path)
+        if getattr(self, "_stats_cache", (None,))[0] == stamp:
+            return self._stats_cache[1]
+        out = {}
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                job = e.get("job")
+                if not job:
+                    continue
+                st = out.setdefault(job, {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0, "slips": []})
+                if e.get("kind") == "order":
+                    st["orders"] += 1
+                    if e.get("slip") is not None:
+                        st["slips"].append(float(e["slip"]))
+                elif e.get("kind") == "exit" and e.get("r") is not None:
+                    st["closed"] += 1
+                    st["wins"] += float(e["r"]) > 0
+                    st["sum_r"] += float(e["r"])
+        for st in out.values():
+            st["avg_r"] = round(st["sum_r"] / st["closed"], 3) if st["closed"] else None
+            st["win_pct"] = round(100 * st["wins"] / st["closed"], 1) if st["closed"] else None
+            st["avg_slip"] = round(sum(st["slips"]) / len(st["slips"]), 5) if st["slips"] else None
+            st["sum_r"] = round(st["sum_r"], 2)
+            del st["slips"]
+        self._stats_cache = (stamp, out)
+        return out
 
     def _run_job(self, job):
+        if job["strategy"] in LIVE_ONLY:
+            return self._run_touch(job)
         s = self.settings
         df = mt5_link.rates(job["symbol"], job["tf"], 400, s).iloc[:-1]   # drop the forming candle
         if len(df) < 250:
@@ -284,6 +334,49 @@ class Bot:
             if p_win < self.ml["threshold"]:
                 self.log("skip", f"{job['key']} {action}: ML score {p_win:.2f} below {self.ml['threshold']:.2f}")
                 return
+        self._enter(job, action, float(sig["sl"]), float(sig["tp"]), meta, p_win, {})
+
+    def _run_touch(self, job):
+        """Enter-on-touch breakout: checked every poll while the candle forms, at most once per candle."""
+        s, p = self.settings, job["params"]
+        df = mt5_link.rates(job["symbol"], job["tf"], 400, s)
+        if len(df) < 251:
+            return
+        forming = df["time"].iloc[-1]
+        done = df.iloc[:-1].reset_index(drop=True)
+        candle = f"{forming:%Y-%m-%d %H:%M} UTC (forming)"
+        if job["key"] not in self.last_bar:
+            self.last_bar[job["key"]] = forming
+            self.touch_fired[job["key"]] = forming     # never act on the candle the bot started in
+            self.last_eval[job["key"]] = {"candle": candle, "result": "starts watching from the next candle"}
+            return
+        self.last_bar[job["key"]] = forming
+        if self.touch_fired.get(job["key"]) == forming:
+            return
+        lv = touch_levels(done)
+        q = mt5_link.tick(job["symbol"], s)
+        side = touch_signal(lv, q["bid"])
+        meta = mt5_link.symbol_meta(job["symbol"], s)
+        d = meta["digits"]
+        watch = (f"waiting: buy above {lv['up']:.{d}f}" if lv["armed_up"] else "") + \
+                (" / " if lv["armed_up"] and lv["armed_dn"] else "") + \
+                (f"sell below {lv['dn']:.{d}f}" if lv["armed_dn"] else "")
+        if side == 0:
+            self.last_eval[job["key"]] = {"candle": candle, "result": watch or "not armed (ATR low or against EMA50)"}
+            return
+        self.touch_fired[job["key"]] = forming          # one decision per candle, taken or not
+        action = "BUY" if side > 0 else "SELL"
+        level = lv["up"] if side > 0 else lv["dn"]
+        late = round((q["bid"] - level) * side, d)      # how far past the level the price already was
+        self.last_eval[job["key"]] = {"candle": candle, "result": f"{action} on break of {level:.{d}f}"}
+        sl = p["sl_atr"] * lv["atr"]
+        self._enter(job, action, sl, p["rr"] * sl, meta, None,
+                    {"level": level, "late": late}, note=f"break of {level:.{d}f}, {late:+.{d}f} past it")
+
+    def _enter(self, job, action, sl_dist, tp_default, meta, p_win, extra, note=""):
+        """Shared order path: pip-target override, spread check, trading switch, risk guard, logging."""
+        s, p = self.settings, job["params"]
+        sig = {"sl": sl_dist, "tp": tp_default}
         spread = meta["spread"]
         c = self.controls
         tp_dist = float(sig["tp"])
@@ -303,9 +396,13 @@ class Bot:
         res = mt5_link.place_order(job["symbol"], action, c.lot, float(sig["sl"]), tp_dist, s,
                                    comment=self._tag(job), controls=c)
         if res["success"]:
-            self.log("order", f"{job['key']} {action} {res['lots']} @ {res['price']} SL {res['sl']} TP {res['tp']}",
-                     ticket=res["ticket"])
-            note = f"ML score {p_win:.2f} (experiment)" if self.ml_state == "experiment" and p_win is not None else ""
+            sign = 1 if action == "BUY" else -1
+            slip = round((res["price"] - res["quote"]) * sign, meta["digits"]) if res.get("quote") else None
+            self.log("order", f"{job['key']} {action} {res['lots']} @ {res['price']} SL {res['sl']} TP {res['tp']}"
+                              + (f" (slippage {slip:+g})" if slip else "") + (f"; {note}" if note else ""),
+                     ticket=res["ticket"], job=job["key"], slip=slip, **extra)
+            if self.ml_state == "experiment" and p_win is not None:
+                note = f"ML score {p_win:.2f} (experiment)"
             self.tg.send(tg.opened(job["key"], action, res["lots"], res["price"], res["sl"], res["tp"], note))
         else:
             self.log("refused", f"{job['key']} {action}: {res['reason']}")

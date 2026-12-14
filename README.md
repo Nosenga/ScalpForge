@@ -238,6 +238,16 @@ The model is saved to `state/ml_filter.pkl` by `python -m scalpforge.ml_filter` 
 
 ---
 
+## 🧪 Gold: enter on touch vs wait for close (demo experiment)
+
+`donchian_touch:XAUUSD:M5` is the gold breakout (`donchian_break`) entering the moment the bid breaks the prior
+20-candle high/low, instead of waiting for the M5 candle to close. It borrows donchian_break's tested stop and target,
+checks every poll (5 s), acts at most once per candle, and never on the candle the bot started in. It does not use the
+ML filter (that model scores closed candles). On 1-minute gold history it made +0.06R per trade against 0.00R for
+waiting, which is not strong enough to rule out luck (`reports/gold_touch_vs_close.md`), so it runs on demo beside the
+close version. Each strategy may hold one gold position at a time (still inside the max open trades limit), every fill
+logs its slippage, and the Strategy jobs table shows live closed trades, win %, average R and slippage for each.
+
 ## ⚙️ Trade Settings (dashboard)
 
 The **Trade settings** panel changes these without a restart. They are saved in `state/controls.json` and apply from the next signal:

@@ -178,6 +178,15 @@ def symbol_meta(symbol: str, s: Settings) -> dict:
             "filling_mode": int(getattr(info, "filling_mode", 0))}
 
 
+def tick(symbol: str, s: Settings) -> dict:
+    """Live bid/ask."""
+    mt5 = connect()
+    t = mt5.symbol_info_tick(broker_symbol(symbol, s))
+    if t is None:
+        raise RuntimeError(f"No price for {symbol}")
+    return {"bid": float(t.bid), "ask": float(t.ask), "time": int(t.time)}
+
+
 def rates(symbol: str, tf: str, count: int, s: Settings) -> pd.DataFrame:
     """Candles, OLDEST first, with UTC open time, bid OHLC, tick volume and spread (points)."""
     mt5 = connect()
@@ -320,7 +329,7 @@ def place_order(symbol: str, action: str, lot: float, sl_distance: float,
         symbol=symbol, action=action, lot=lot, price=price, stop_loss=sl,
         spread_points=spread_pts, point=meta["point"], account=acc,
         open_positions=positions(s), day_start_balance=day_start_balance(acc, s), settings=s,
-        controls=controls, trades_today=trades_today(s) if controls is not None else 0)
+        controls=controls, trades_today=trades_today(s) if controls is not None else 0, tag=comment)
     if not decision:
         if decision.trip_kill_switch:
             set_kill_switch(True, decision.reason)
@@ -337,7 +346,7 @@ def place_order(symbol: str, action: str, lot: float, sl_distance: float,
         return {"success": False, "reason": f"order_send failed: {mt5.last_error()}"}
     if result.retcode != TRADE_RETCODE_DONE:
         return {"success": False, "reason": f"Broker rejected: {result.retcode} {result.comment}"}
-    return {"success": True, "ticket": result.order, "price": result.price, "symbol": sym,
+    return {"success": True, "ticket": result.order, "price": result.price, "quote": price, "symbol": sym,
             "action": action, "lots": float(lot), "sl": sl, "tp": tp or None}
 
 
@@ -385,7 +394,7 @@ def _locked(fn):
     return wrapper
 
 
-for _name in ("connect", "server_offset_hours", "symbol_meta", "rates", "account", "positions",
+for _name in ("connect", "server_offset_hours", "symbol_meta", "tick", "rates", "account", "positions",
               "day_start_balance", "today_deals", "trades_today", "closed_info", "place_order", "close_position",
               "close_all", "find_symbols"):
     if _name in globals():

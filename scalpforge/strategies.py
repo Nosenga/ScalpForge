@@ -116,6 +116,33 @@ STRATEGIES = {
 }
 
 
+# Live-only strategies: they act INSIDE the forming candle, so the candle backtester can't run them.
+# donchian_touch = donchian_break, but it enters the moment the bid breaks the level instead of
+# waiting for the M5 candle to close (tested on M1 candles: reports/gold_touch_vs_close.md).
+LIVE_ONLY = {"donchian_touch": "donchian_break"}      # name -> the tested strategy whose settings it borrows
+
+
+def touch_levels(done: pd.DataFrame) -> dict:
+    """Breakout levels for the FORMING candle, from closed candles only (oldest first).
+
+    up/dn: the prior 20-candle high/low; armed_up/armed_dn: the volatility (ATR above its
+    100-candle median) and EMA50 trend conditions of donchian_break, from the last closed candle.
+    """
+    a = atr(done)
+    hot = bool(a.iloc[-1] > a.rolling(100).median().iloc[-1])
+    e50 = float(ema(done["close"], 50).iloc[-1])
+    up, dn = float(done["high"].iloc[-20:].max()), float(done["low"].iloc[-20:].min())
+    return {"up": up, "dn": dn, "atr": float(a.iloc[-1]), "armed_up": hot and up > e50,
+            "armed_dn": hot and dn < e50, "hot": hot}
+
+
+def touch_signal(levels: dict, bid: float) -> int:
+    """+1 when the bid is above an armed upper level, -1 below an armed lower one, else 0."""
+    up = levels["armed_up"] and bid > levels["up"]
+    dn = levels["armed_dn"] and bid < levels["dn"]
+    return 0 if up == dn else (1 if up else -1)
+
+
 def signals(df: pd.DataFrame, name: str, sl_atr: float, rr: float, session: str = "all") -> pd.DataFrame:
     """Signal table for one strategy: signal, sl (price distance), tp (price distance)."""
     sig, target = STRATEGIES[name](df)

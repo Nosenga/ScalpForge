@@ -57,6 +57,7 @@ def backtest_params() -> dict:
 class Bot:
     def __init__(self):
         self.settings = Settings.load()
+        mt5_link.configure(self.settings)   # optional auto-login from .env
         self.events = deque(maxlen=300)
         self.running = False
         self.last_error = ""

@@ -96,6 +96,7 @@ def main():
     args = ap.parse_args()
 
     s = Settings.load()
+    mt5_link.configure(s)
     t0 = time.time()
     rows = []
     for symbol in [x.strip().upper() for x in args.symbols.split(",") if x.strip()]:

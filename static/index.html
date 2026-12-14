@@ -323,7 +323,7 @@ async function refresh() {
   if (a) {
     $('acc').textContent = a.trade_mode;
     $('acc').className = 'stat-value ' + (a.trade_mode === 'DEMO' ? 'text-blue' : 'text-red');
-    $('accSub').textContent = `${a.login} · ${a.server}`;
+    $('accSub').textContent = `${a.login} · ${a.server}` + (s.mt5_login && s.mt5_login.auto_login ? ' · auto-login' : '');
     $('eq').textContent = num(a.equity);
     $('eqSub').textContent = `balance ${num(a.balance)} ${a.currency}`;
     const base = s.day_start_balance || a.balance, pl = a.equity - base;

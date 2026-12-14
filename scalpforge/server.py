@@ -62,6 +62,7 @@ def _status() -> dict:
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
         "jobs": BOT.jobs, "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "deals": [],
+        "mt5_login": mt5_link.login_info(),     # account number and server only, never the password
     }
     try:
         acc = mt5_link.account()

@@ -50,7 +50,7 @@ TradeForge's bots work on 5-minute to daily candles. ScalpForge asks whether **M
 
 It:
 
-- **Connects** to the MT5 terminal already open and logged in on this PC (it never sees your password)
+- **Connects** to the MT5 terminal on this PC: either the one you are already logged into, or it starts MT5 and logs in itself with `MT5_LOGIN`, `MT5_PASSWORD` and `MT5_SERVER` from `.env`
 - **Scans** EURUSD, GBPUSD, USDJPY, XAUUSD and BTCUSD on M1 and M5
 - **Backtests** five scalping strategies with the broker's real per-candle spread, tuned on old data and judged on new data
 - **Trades** only on a demo account, only when you switch it on, and only through a hard safety layer
@@ -140,7 +140,7 @@ ScalpForge/
 ### Prerequisites
 
 - **Windows** with **Python 3.14**
-- **MetaTrader 5** open and logged in to a **demo** account, with **Tools > Options > Expert Advisors > Allow algorithmic trading** ticked (only needed once trading is on)
+- **MetaTrader 5** installed, with a **demo** account (log in yourself, or put the account number, password and server in `.env` to log in automatically), with **Tools > Options > Expert Advisors > Allow algorithmic trading** ticked (only needed once trading is on)
 
 ### Setup (Windows PowerShell)
 
@@ -266,7 +266,7 @@ Copy `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from SignalForge's `backend/.en
 
 - `.env`, `state/` and saved models are gitignored, so tokens and the kill switch state are never committed
 - Demo accounts only, enforced in code; there is no setting for real money
-- ScalpForge never sees or stores your MT5 password: it talks to the terminal that is already logged in
+- MT5 auto-login is optional. The password lives only in `.env` (gitignored): it is never shown on the dashboard, sent to Telegram, written to logs or kept in error messages. After a failed login ScalpForge waits 60 s before trying again, so a wrong password isn't hammered at the broker. Non-demo accounts are still refused for every order
 - The dashboard listens on `127.0.0.1` only
 - The Telegram token is never written to logs
 

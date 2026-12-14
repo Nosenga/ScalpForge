@@ -43,6 +43,7 @@ import numpy as np
 import pandas as pd
 
 from . import backtest as bt
+from . import mt5_link
 from .config import REPORTS_DIR, STATE_DIR, Settings
 from .strategies import STRATEGIES, atr, ema, rsi, signals
 
@@ -151,6 +152,7 @@ def keep_sets(rows, take_mask):
 
 def main():
     s = Settings.load()
+    mt5_link.configure(s)
     t0 = time.time()
     data = {}
     for sym in SYMBOLS:

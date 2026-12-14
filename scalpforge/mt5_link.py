@@ -3,8 +3,12 @@ Everything that talks to the MT5 terminal, through the free official
 MetaTrader5 package (Windows only). Adapted from TradeForge's mt5_executor.py
 and mt5_data.py.
 
-Python attaches to the MT5 terminal that is already open and logged in on this
-PC. ScalpForge never sees or stores the account password.
+Login: if MT5_LOGIN, MT5_PASSWORD and MT5_SERVER are set in .env, ScalpForge
+starts the MT5 terminal (it must be installed) and logs into that account
+itself. Otherwise it attaches to the terminal that is already open and logged
+in. The password is only passed to MetaTrader5.initialize/login: it is never
+logged, shown on the dashboard, sent to Telegram or written anywhere else.
+The risk guard still refuses anything but a DEMO account.
 
 Every ScalpForge order carries MAGIC; close_all() and the bot only touch
 positions with that magic number, so manual trades are left alone.
@@ -27,6 +31,38 @@ _probe_seen = {}
 
 _mt5 = None
 _offset_hours: Optional[int] = None
+_login = {}            # set by configure(): login, password, server, path
+_login_checked = False # True once the terminal is on the configured account
+last_login_error = ""  # safe to show: never contains the password
+_retry_at = 0.0        # after a failed login, wait before trying again (wrong passwords get accounts blocked)
+LOGIN_RETRY_SECONDS = 60
+
+
+def configure(s: Settings) -> None:
+    """Remember the optional auto-login from .env (call once at start-up)."""
+    global _login, _login_checked
+    _login = {}
+    _login_checked = False
+    if s.mt5_login or s.mt5_password or s.mt5_server:
+        if not (s.mt5_login and s.mt5_password and s.mt5_server):
+            raise RuntimeError("Set all three of MT5_LOGIN, MT5_PASSWORD and MT5_SERVER in .env, or none")
+        try:
+            login = int(s.mt5_login)
+        except ValueError:
+            raise RuntimeError("MT5_LOGIN must be the account number (digits only)") from None
+        _login = {"login": login, "password": s.mt5_password, "server": s.mt5_server, "path": s.mt5_path}
+
+
+def login_info() -> dict:
+    """What the dashboard may show about the login (never the password)."""
+    return {"auto_login": bool(_login), "login": _login.get("login"), "server": _login.get("server"),
+            "error": last_login_error}
+
+
+def _safe_error(mt5) -> str:
+    err = str(mt5.last_error())
+    pw = _login.get("password")
+    return err.replace(pw, "***") if pw else err
 
 
 def _load():
@@ -41,10 +77,35 @@ def _load():
 
 
 def connect():
+    global _login_checked, last_login_error, _retry_at
     mt5 = _load()
-    if mt5.terminal_info() is None and not mt5.initialize():
-        raise RuntimeError(f"Could not reach the MT5 terminal: {mt5.last_error()}. "
-                           "Is MetaTrader 5 open and logged in?")
+    if not _login:
+        if mt5.terminal_info() is None and not mt5.initialize():
+            raise RuntimeError(f"Could not reach the MT5 terminal: {mt5.last_error()}. "
+                               "Is MetaTrader 5 open and logged in? (Or set MT5_LOGIN/MT5_PASSWORD/MT5_SERVER in .env)")
+        return mt5
+    if last_login_error and time.time() < _retry_at:
+        raise RuntimeError(last_login_error + f" Retrying in {int(_retry_at - time.time())} s.")
+    if mt5.terminal_info() is None:
+        _login_checked = False
+        kw = {k: _login[k] for k in ("login", "password", "server")}
+        ok = (mt5.initialize(_login["path"], timeout=60000, **kw) if _login["path"]
+              else mt5.initialize(timeout=60000, **kw))
+        if not ok:
+            last_login_error = (f"MT5 login to {_login['login']} on {_login['server']} failed: {_safe_error(mt5)}. "
+                                "Check MT5_LOGIN, MT5_PASSWORD, MT5_SERVER (and MT5_PATH if MT5 is not found).")
+            _retry_at = time.time() + LOGIN_RETRY_SECONDS
+            raise RuntimeError(last_login_error)
+    if not _login_checked:
+        info = mt5.account_info()
+        if info is None or info.login != _login["login"]:
+            if not mt5.login(_login["login"], password=_login["password"], server=_login["server"]):
+                last_login_error = (f"MT5 login to {_login['login']} on {_login['server']} failed: "
+                                    f"{_safe_error(mt5)}. Check MT5_LOGIN, MT5_PASSWORD and MT5_SERVER in .env.")
+                _retry_at = time.time() + LOGIN_RETRY_SECONDS
+                raise RuntimeError(last_login_error)
+        _login_checked = True
+        last_login_error = ""
     return mt5
 
 

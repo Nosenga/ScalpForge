@@ -58,6 +58,11 @@ class Settings:
     symbol_map: Dict[str, str] = field(default_factory=dict)
     symbol_suffix: str = ""
     server_utc_offset: str = ""            # blank = measure from a live tick
+    # --- optional MT5 auto-login (blank = attach to the terminal already logged in) ---
+    mt5_login: str = ""
+    mt5_password: str = field(default="", repr=False)
+    mt5_server: str = ""
+    mt5_path: str = ""                     # terminal64.exe, only if MT5 is not found by itself
     # --- telegram (same bot as SignalForge) ---
     telegram_token: str = field(default="", repr=False)
     telegram_chat_id: str = ""
@@ -90,6 +95,10 @@ class Settings:
             symbol_map=_map("MT5_SYMBOL_MAP"),
             symbol_suffix=os.getenv("MT5_SYMBOL_SUFFIX", ""),
             server_utc_offset=os.getenv("MT5_SERVER_UTC_OFFSET_HOURS", "").strip(),
+            mt5_login=os.getenv("MT5_LOGIN", "").strip(),
+            mt5_password=os.getenv("MT5_PASSWORD", ""),
+            mt5_server=os.getenv("MT5_SERVER", "").strip(),
+            mt5_path=os.getenv("MT5_PATH", "").strip().strip('"'),
             telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             host="127.0.0.1",                         # never configurable: local only

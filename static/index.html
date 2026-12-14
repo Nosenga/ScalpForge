@@ -314,6 +314,8 @@ async function refresh() {
   if (a && a.trade_mode !== 'DEMO') al += `<div class="risk-box danger">${ICON}<span><b>This is a ${esc(a.trade_mode)} account.</b> ScalpForge refuses every order on non-demo accounts.</span></div>`;
   if (!ok) al += `<div class="risk-box danger">${ICON}<span>${esc(s.mt5)}</span></div>`;
   if (s.ml_filter === 'experiment') al += `<div class="risk-box">${ICON}<span><b>ML filter experiment.</b> This model failed its held-out test (it still lost money after spread, and did not help BTC). It is running on demo on purpose to see how it behaves live.</span></div>`;
+  if (L.max_losing_trades_day && (s.losses_today || 0) >= L.max_losing_trades_day)
+    al += `<div class="risk-box">${ICON}<span><b>Losing-trade limit reached:</b> ${s.losses_today} losses today. No new trades until 00:00 UTC (02:00 your time); nothing was closed.</span></div>`;
   if (s.telegram_error) al += `<div class="risk-box">${ICON}<span>Telegram: ${esc(s.telegram_error)}</span></div>`;
   if (running && s.last_check && (Date.now() - new Date(s.last_check)) > 120000)
     al += `<div class="risk-box danger">${ICON}<span><b>Bot loop not responding</b> since ${fmtClock(s.last_check)}. Check MT5 is open, then restart ScalpForge.</span></div>`;
@@ -329,7 +331,7 @@ async function refresh() {
     const base = s.day_start_balance || a.balance, pl = a.equity - base;
     $('pl').textContent = signed(pl);
     $('pl').className = 'stat-value ' + cls(pl);
-    $('plSub').textContent = `${signed(base ? pl / base * 100 : 0)}% · stops at -${L.max_daily_loss_pct}%`;
+    $('plSub').textContent = `${signed(base ? pl / base * 100 : 0)}%` + (L.max_losing_trades_day ? ` · ${s.losses_today ?? 0}/${L.max_losing_trades_day} losses` : '') + ` · stops at -${L.max_daily_loss_pct}%`;
   }
   $('trading').textContent = s.kill_switch ? 'KILLED' : !s.trading_enabled ? 'WATCH' : running ? 'LIVE' : 'PAUSED';
   $('trading').className = 'stat-value ' + (s.kill_switch ? 'text-red' : s.trading_enabled && running ? 'text-green' : 'text-yellow');
@@ -352,6 +354,7 @@ async function refresh() {
     ['Account type', '<span class="badge badge-blue">DEMO only</span>'],
     ['Lot (hard cap)', `<span class="mono">${s.controls.lot}</span> <span class="text-3">(MAX_LOT ${s.hard_limits.max_lot})</span>`],
     ['Open positions', `max <span class="mono">${s.controls.max_open}</span> of ${s.hard_limits.max_open}, one per symbol`],
+    ...(L.max_losing_trades_day ? [['Losing trades', `<span class="mono">${s.losses_today ?? '–'} of ${L.max_losing_trades_day}</span> today → no new trades`]] : []),
     ['Daily loss stop', `<span class="mono">${L.max_daily_loss_pct}%</span> → kill switch + close all`],
     ['Stop loss', 'required on every order'],
     ['Spread filter', `≤ ${Math.round(L.max_spread_sl_frac * 100)}% of the stop` + (caps ? `<br><span class="text-3 mono" style="font-size:.7rem">${esc(caps)} pts</span>` : '')],

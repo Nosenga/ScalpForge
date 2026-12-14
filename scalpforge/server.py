@@ -53,7 +53,7 @@ def _status() -> dict:
         "bot_running": BOT.running, "trading_enabled": s.trading_enabled, "kill_switch": kill_switch_on(),
         "kill_reason": open(KILL_FILE, encoding="utf-8").read() if kill_switch_on() else "",
         "limits": {"max_lot": s.max_lot, "lot": s.lot, "max_positions": s.max_positions,
-                   "max_daily_loss_pct": s.max_daily_loss_pct, "max_spread_sl_frac": s.max_spread_sl_frac,
+                   "max_daily_loss_pct": s.max_daily_loss_pct, "max_losing_trades_day": s.max_losing_trades_day, "max_spread_sl_frac": s.max_spread_sl_frac,
                    "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
         "controls": ctl.asdict(BOT.controls), "hard_limits": ctl.hard_limits(s),
         "pip_sizes": {j["symbol"]: _pip(j["symbol"]) for j in BOT.jobs},
@@ -71,6 +71,7 @@ def _status() -> dict:
         out["day_start_balance"] = mt5_link.day_start_balance(acc, s)
         out["positions"] = mt5_link.positions(s)
         out["deals"] = mt5_link.today_deals(s)
+        out["losses_today"] = sum(1 for d in out["deals"] if d["profit"] < 0)
     except Exception as e:  # noqa: BLE001
         out["mt5"] = f"error: {e}"
     return out

@@ -37,7 +37,8 @@ def check_order(symbol: str, action: str, lot: float, price: float,
                 stop_loss: Optional[float], spread_points: float, point: float,
                 account: dict, open_positions: list, day_start_balance: float,
                 settings: Settings, kill_on: Optional[bool] = None,
-                controls=None, trades_today: int = 0, tag: Optional[str] = None) -> Decision:
+                controls=None, trades_today: int = 0, tag: Optional[str] = None,
+                losses_today: int = 0) -> Decision:
     """controls (dashboard settings) can only make the limits STRICTER than .env."""
     symbol = (symbol or "").upper()
     action = (action or "").upper()
@@ -70,6 +71,12 @@ def check_order(symbol: str, action: str, lot: float, price: float,
     max_open = settings.max_positions if controls is None else min(settings.max_positions, controls.max_open)
     if len(open_positions) >= max_open:
         return Decision(False, f"Already {len(open_positions)} open positions (max {max_open})")
+    # Losing-trade day limit: losses so far + trades still open (each could still lose) must stay
+    # below the limit, so a day can never end with more than MAX_LOSING_TRADES_DAY full losses.
+    n = settings.max_losing_trades_day
+    if n > 0 and losses_today + len(open_positions) >= n:
+        return Decision(False, f"Daily losing-trade limit: {losses_today} lost today + {len(open_positions)} open "
+                               f"reaches the limit of {n}; no new trades until 00:00 UTC")
     if controls is not None and trades_today >= controls.max_trades_day:
         return Decision(False, f"Already {trades_today} trades today (dashboard limit {controls.max_trades_day})")
     # One position per symbol; with a strategy tag (order comment), one per symbol per strategy,

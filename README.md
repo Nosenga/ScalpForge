@@ -73,6 +73,7 @@ Every order passes these checks first, and is refused otherwise:
 6. **Lot <= MAX_LOT** (default 0.01).
 7. **Max open positions** (default 2), one per symbol.
 8. **Daily loss stop** (default 2% from the 00:00 UTC balance, open trades included): turns the kill switch on and closes everything.
+   - Optional **losing-trade limit** (`MAX_LOSING_TRADES_DAY`, off by default): after N trades closed at a loss in a UTC day, no new trades until 00:00 UTC; nothing is closed. Open trades count toward it, so a day can't end with more than N full losses. Meant for small demo accounts where one minimum-lot trade is a big share of the balance; keep `MAX_DAILY_LOSS_PERCENT` as a wider backstop.
 9. **Spread filter**: spread at most `MAX_SPREAD_SL_FRACTION` (25%) of the stop, plus optional per-symbol caps in points.
 
 The bot only touches positions with its magic number (880088), so your manual trades and TradeForge's (770077) are left alone.

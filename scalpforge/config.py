@@ -45,6 +45,7 @@ class Settings:
     max_lot: float = 0.01
     max_positions: int = 2
     max_daily_loss_pct: float = 2.0
+    max_losing_trades_day: int = 0          # 0 = off; else no new trades after this many losses in a UTC day
     max_spread_points: Dict[str, int] = field(default_factory=dict)   # per symbol, in MT5 points
     max_spread_sl_frac: float = 0.25       # spread must be <= this share of the stop distance
     allowed_symbols: List[str] = field(default_factory=lambda: ["EURUSD", "XAUUSD"])
@@ -83,6 +84,7 @@ class Settings:
             max_lot=float(os.getenv("MAX_LOT", "0.01")),
             max_positions=int(os.getenv("MAX_POSITIONS", "2")),
             max_daily_loss_pct=float(os.getenv("MAX_DAILY_LOSS_PERCENT", "2.0")),
+            max_losing_trades_day=max(0, int(os.getenv("MAX_LOSING_TRADES_DAY", "0") or 0)),
             max_spread_points=spreads,
             max_spread_sl_frac=float(os.getenv("MAX_SPREAD_SL_FRACTION", "0.25")),
             allowed_symbols=[s.upper() for s in _list("ALLOWED_SYMBOLS", "EURUSD,XAUUSD")],

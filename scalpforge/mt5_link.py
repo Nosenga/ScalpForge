@@ -266,7 +266,8 @@ def today_deals(s: Settings) -> list:
         if d.magic != s.magic or d.entry != getattr(mt5, "DEAL_ENTRY_OUT", 1):
             continue
         out.append({"ticket": d.ticket, "symbol": d.symbol, "lots": float(d.volume),
-                    "price": float(d.price), "profit": float(d.profit) + float(getattr(d, "commission", 0)),
+                    "price": float(d.price), "profit": float(d.profit) + float(getattr(d, "commission", 0))
+                    + float(getattr(d, "swap", 0)),
                     "comment": d.comment,
                     "time": _utc(d.time, s).isoformat()})
     return out
@@ -277,6 +278,11 @@ def trades_today(s: Settings) -> int:
     mt5 = connect()
     return sum(1 for d in mt5.history_deals_get(*_today_window(s)) or ()
                if d.magic == s.magic and d.entry == getattr(mt5, "DEAL_ENTRY_IN", 0))
+
+
+def losing_trades_today(s: Settings) -> int:
+    """ScalpForge trades closed at a loss (after commission and swap) since 00:00 UTC."""
+    return sum(1 for d in today_deals(s) if d["profit"] < 0)
 
 
 def closed_info(ticket: int) -> dict:
@@ -329,7 +335,8 @@ def place_order(symbol: str, action: str, lot: float, sl_distance: float,
         symbol=symbol, action=action, lot=lot, price=price, stop_loss=sl,
         spread_points=spread_pts, point=meta["point"], account=acc,
         open_positions=positions(s), day_start_balance=day_start_balance(acc, s), settings=s,
-        controls=controls, trades_today=trades_today(s) if controls is not None else 0, tag=comment)
+        controls=controls, trades_today=trades_today(s) if controls is not None else 0, tag=comment,
+        losses_today=losing_trades_today(s) if s.max_losing_trades_day > 0 else 0)
     if not decision:
         if decision.trip_kill_switch:
             set_kill_switch(True, decision.reason)
@@ -395,7 +402,7 @@ def _locked(fn):
 
 
 for _name in ("connect", "server_offset_hours", "symbol_meta", "tick", "rates", "account", "positions",
-              "day_start_balance", "today_deals", "trades_today", "closed_info", "place_order", "close_position",
+              "day_start_balance", "today_deals", "trades_today", "losing_trades_today", "closed_info", "place_order", "close_position",
               "close_all", "find_symbols"):
     if _name in globals():
         globals()[_name] = _locked(globals()[_name])

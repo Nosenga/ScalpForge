@@ -76,3 +76,24 @@ def test_spread_filter_fraction_of_stop():
 
 def test_spread_cap_per_symbol():
     assert not check(spread_points=40, settings=S(max_spread_points={"XAUUSD": 35}))
+
+
+def test_losing_trade_limit_off_by_default():
+    assert check(losses_today=50)
+
+
+def test_losing_trade_limit_counts_losses_and_open_trades():
+    s = S(max_losing_trades_day=3, max_positions=3)
+    assert check(settings=s, losses_today=2)
+    d = check(settings=s, losses_today=3)
+    assert not d and "losing-trade limit" in d.reason and not d.trip_kill_switch   # stops new trades, closes nothing
+    # 2 losses + 1 still open could become 3 losses: no new trade
+    assert not check(settings=s, losses_today=2, open_positions=[{"our_symbol": "EURUSD"}])
+    assert check(settings=s, losses_today=1, open_positions=[{"our_symbol": "EURUSD"}])
+
+
+def test_percent_stop_still_works_as_backstop():
+    s = S(max_losing_trades_day=3, max_daily_loss_pct=40.0)
+    d = check(settings=s, account={**DEMO, "equity": 590.0})      # -41%
+    assert not d and d.trip_kill_switch
+    assert check(settings=s, account={**DEMO, "equity": 980.0})    # -2%: no longer trips

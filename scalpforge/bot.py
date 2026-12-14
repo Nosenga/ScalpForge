@@ -405,6 +405,14 @@ class Bot:
                 note = f"ML score {p_win:.2f} (experiment)"
             self.tg.send(tg.opened(job["key"], action, res["lots"], res["price"], res["sl"], res["tp"], note))
         else:
+            if res["reason"].startswith("Daily losing-trade limit"):
+                day = _now().date()
+                if getattr(self, "_loss_limit_day", None) != day:      # say it once a day, not every signal
+                    self._loss_limit_day = day
+                    self.log("refused", f"{job['key']} {action}: {res['reason']}")
+                    self.tg.send(tg.plain("🧯", f"Losing-trade limit reached ({s.max_losing_trades_day} a day). "
+                                               "No new trades until 00:00 UTC (02:00 SA). Open trades keep their stop and target."))
+                return
             self.log("refused", f"{job['key']} {action}: {res['reason']}")
             if res["reason"].startswith("Daily loss stop"):
                 self.kill(res["reason"])

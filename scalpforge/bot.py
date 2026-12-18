@@ -125,10 +125,10 @@ class Bot:
 
     def set_strategies(self, keys):
         """Apply and save the strategy list picked on the dashboard (already validated)."""
-        old = {j["key"] for j in self.jobs}
+        old = {j["key"] for j in self.jobs if not j.get("watch")}
         ss.save(keys)
         self._load_jobs()
-        new = {j["key"] for j in self.jobs}
+        new = {j["key"] for j in self.jobs if not j.get("watch")}
         added, removed = sorted(new - old), sorted(old - new)
         msg = ("Strategies changed: " + (f"on {', '.join(added)}" if added else "")
                + ("; " if added and removed else "") + (f"off {', '.join(removed)}" if removed else "")

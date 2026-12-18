@@ -56,7 +56,7 @@ def _status() -> dict:
                    "max_daily_loss_pct": s.max_daily_loss_pct, "max_losing_trades_day": s.max_losing_trades_day, "max_spread_sl_frac": s.max_spread_sl_frac,
                    "max_spread_points": s.max_spread_points, "allowed_symbols": s.allowed_symbols},
         "controls": ctl.asdict(BOT.controls), "hard_limits": ctl.hard_limits(s),
-        "pip_sizes": {j["symbol"]: _pip(j["symbol"]) for j in BOT.jobs},
+        "pip_sizes": {j["symbol"]: _pip(j["symbol"]) for j in BOT.jobs if not j.get("watch")},
         "ml_filter": BOT.ml_state,
         "last_check": BOT.last_check, "last_eval": BOT.last_eval,
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
@@ -127,8 +127,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(_backtest())
         if path == "/api/strategies":
             return self._json({"source": BOT.strategy_source, "allowed_symbols": BOT.settings.allowed_symbols,
-                               "enabled": [j["key"] for j in BOT.jobs],
-                               "catalog": ss.catalog([j["key"] for j in BOT.jobs], BOT.settings)})
+                               "enabled": [j["key"] for j in BOT.jobs if not j.get("watch")],      # watch-only jobs
+                               "catalog": ss.catalog([j["key"] for j in BOT.jobs if not j.get("watch")], BOT.settings)})
         if path == "/":
             path = "/index.html"
         name = os.path.basename(path)          # flat static folder, no traversal
@@ -172,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, json.JSONDecodeError) as e:
                 return self._json({"ok": False, "error": str(e)}, 400)
             BOT.set_strategies(keys)
-            return self._json({"ok": True, "strategies": [j["key"] for j in BOT.jobs]})
+            return self._json({"ok": True, "strategies": [j["key"] for j in BOT.jobs if not j.get("watch")]})
         elif path == "/api/blues":
             from . import blues
             try:

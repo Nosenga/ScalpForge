@@ -71,6 +71,17 @@
   .bl-stats { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); margin:1rem 0; }
   .bl-stats .tile { padding:.75rem; }
   .bl-stats .v { font-size:1.25rem; font-weight:700; }
+  .tabs { display:flex; flex-wrap:wrap; gap:.35rem; margin:0 0 1.25rem; padding:.35rem; border-radius:14px;
+          background:rgba(255,255,255,.04); border:1px solid var(--border, rgba(255,255,255,.08)); position:sticky; top:.5rem; z-index:5;
+          backdrop-filter:blur(10px); }
+  .tab { flex:1 1 auto; border:0; background:transparent; color:var(--text-2); font:inherit; font-weight:600; font-size:.875rem;
+         padding:.55rem .9rem; border-radius:10px; cursor:pointer; white-space:nowrap; }
+  .tab:hover { color:var(--text-1, #fff); background:rgba(255,255,255,.06); }
+  .tab[aria-selected=true] { color:#fff; background:var(--blue, #3b82f6); }
+  .tab-n { font-size:.7rem; opacity:.8; margin-left:.25rem; }
+  .page { display:none; } .page.on { display:block; }
+  .page[data-page=overview] .panel-grid.wide-left { grid-template-columns:1fr; }
+  .page > .section, .page > .panel-grid, .page > .bento-grid { margin-bottom:1.25rem; }
 </style>
 </head>
 <body>
@@ -113,11 +124,17 @@
   </div>
 
   <div id="alerts"></div>
-  <div class="risk-box">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-    <span>ScalpForge trades on its own, on DEMO accounts only; real accounts are refused in code. On the last held-out backtest no strategy beat the spread, so treat anything it does as a forward test. Past results do not predict future results.</span>
-  </div>
+  <nav class="tabs" role="tablist" aria-label="Dashboard pages">
+    <button class="tab" role="tab" data-page="overview">Overview</button>
+    <button class="tab" role="tab" data-page="strategies">Strategies</button>
+    <button class="tab" role="tab" data-page="watch">Watch-only <span class="tab-n" id="watchCount"></span></button>
+    <button class="tab" role="tab" data-page="settings">Trade settings</button>
+    <button class="tab" role="tab" data-page="blues">Blues Chaser</button>
+    <button class="tab" role="tab" data-page="activity">Activity</button>
+    <button class="tab" role="tab" data-page="backtest">Backtest</button>
+  </nav>
 
+  <div class="page" data-page="overview" role="tabpanel">
   <!-- Stat tiles -->
   <div class="bento-grid">
     <div class="glass glass-hover bento"><span class="stat-label">Account</span><span class="stat-value" id="acc">–</span><span class="stat-sub" id="accSub"></span></div>
@@ -132,7 +149,7 @@
       <div class="section-head">
         <h2 class="section-title">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          Strategy jobs
+          Trading jobs
         </h2>
       </div>
       <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Held-out avg R</th><th>Backtest</th><th class="num">Live: closed · win % · avg R</th><th class="num">Avg slippage</th></tr></thead><tbody id="jobs"></tbody></table></div>
@@ -149,6 +166,72 @@
     </section>
   </div>
 
+  <!-- Positions -->
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        Open positions
+      </h2>
+      <span class="text-3" style="font-size:.8125rem">ScalpForge trades only (magic 880088)</span>
+    </div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Opened</th><th>Ticket</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Stop loss</th><th class="num">Take profit</th><th class="num">P/L</th></tr></thead><tbody id="pos"></tbody></table></div>
+  </section>
+
+  <!-- Closed today -->
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        Closed today
+      </h2>
+      <span class="text-3" style="font-size:.8125rem" id="closedSum"></span>
+    </div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Symbol</th><th class="num">Lots</th><th class="num">P/L</th></tr></thead><tbody id="deals"></tbody></table></div>
+  </section>
+
+  <div class="risk-box">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    <span>ScalpForge trades on its own, on DEMO accounts only; real accounts are refused in code. On the last held-out backtest no strategy beat the spread, so treat anything it does as a forward test. Past results do not predict future results.</span>
+  </div>
+
+  </div>
+
+  <div class="page" data-page="strategies" role="tabpanel">
+  <!-- Strategies -->
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Strategies
+      </h2>
+      <div class="controls">
+        <span class="text-3" style="font-size:.8125rem" id="stState"></span>
+        <button class="btn btn-ghost" id="stReset">Undo changes</button>
+        <button class="btn btn-primary" id="stSave">Save strategies</button>
+      </div>
+    </div>
+    <div class="tile hist">Tick the symbol and timeframe each strategy should trade. Scores are from the held-out backtest (newest 30% of history, real spread): <b>Avg R</b> is profit per trade in units of the amount risked, and above 0 means it made money on that test. "Best fit" is the symbol and timeframe that scored highest with 30+ trades. Symbols greyed out are not in ALLOWED_SYMBOLS in .env.</div>
+    <div class="st-grid" id="stGrid"><div class="skeleton" style="height:160px"></div></div>
+    <p class="foot-note" id="stNote"></p>
+  </section>
+
+  </div>
+
+  <div class="page" data-page="watch" role="tabpanel">
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        Watch-only jobs (paper trades)
+      </h2>
+    </div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Backtest avg R</th><th>Status</th><th class="num">Paper: closed · win % · avg R</th><th class="num">Avg slippage</th></tr></thead><tbody id="watchJobs"></tbody></table></div>
+    <p class="foot-note" id="watchNote"></p>
+  </section>
+  </div>
+
+  <div class="page" data-page="settings" role="tabpanel">
   <!-- Trade settings -->
   <section class="section glass">
     <div class="section-head">
@@ -174,24 +257,9 @@
     <p class="foot-note">These can only be set inside the hard limits in .env (MAX_LOT, MAX_POSITIONS). Demo only, the 2% daily loss stop, the stop loss and the spread filter can't be changed here.</p>
   </section>
 
-  <!-- Strategies -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-        Strategies
-      </h2>
-      <div class="controls">
-        <span class="text-3" style="font-size:.8125rem" id="stState"></span>
-        <button class="btn btn-ghost" id="stReset">Undo changes</button>
-        <button class="btn btn-primary" id="stSave">Save strategies</button>
-      </div>
-    </div>
-    <div class="tile hist">Tick the symbol and timeframe each strategy should trade. Scores are from the held-out backtest (newest 30% of history, real spread): <b>Avg R</b> is profit per trade in units of the amount risked, and above 0 means it made money on that test. "Best fit" is the symbol and timeframe that scored highest with 30+ trades. Symbols greyed out are not in ALLOWED_SYMBOLS in .env.</div>
-    <div class="st-grid" id="stGrid"><div class="skeleton" style="height:160px"></div></div>
-    <p class="foot-note" id="stNote"></p>
-  </section>
+  </div>
 
+  <div class="page" data-page="blues" role="tabpanel">
   <!-- Blues Chaser -->
   <section class="section glass" id="blues">
     <div class="section-head">
@@ -227,41 +295,22 @@
     <div class="risk-box" style="display:flex;margin-top:1rem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Expect this to lose slowly.</b> Random entries with a tiny target win most trades, but each stop costs as much as many wins, and on average every trade loses about one spread. Our earlier test of this idea on gold with real spreads was negative. Watch it on demo only. It runs only while the bot runs, TRADING_ENABLED=true and the kill switch is off; the dashboard lot cap and max trades per day apply to it. Switching it off closes its trades.</span></div>
   </section>
 
-  <!-- Positions -->
+  </div>
+
+  <div class="page" data-page="activity" role="tabpanel">
+  <!-- Activity -->
   <section class="section glass">
     <div class="section-head">
       <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-        Open positions
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+        Activity
       </h2>
-      <span class="text-3" style="font-size:.8125rem">ScalpForge trades only (magic 880088)</span>
     </div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Opened</th><th>Ticket</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Stop loss</th><th class="num">Take profit</th><th class="num">P/L</th></tr></thead><tbody id="pos"></tbody></table></div>
+    <div class="events" id="events"></div>
   </section>
-
-  <!-- Activity + closed -->
-  <div class="panel-grid">
-    <section class="section glass">
-      <div class="section-head">
-        <h2 class="section-title">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
-          Activity
-        </h2>
-      </div>
-      <div class="events" id="events"></div>
-    </section>
-    <section class="section glass">
-      <div class="section-head">
-        <h2 class="section-title">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-          Closed today
-        </h2>
-        <span class="text-3" style="font-size:.8125rem" id="closedSum"></span>
-      </div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Symbol</th><th class="num">Lots</th><th class="num">P/L</th></tr></thead><tbody id="deals"></tbody></table></div>
-    </section>
   </div>
 
+  <div class="page" data-page="backtest" role="tabpanel">
   <!-- Backtest -->
   <section class="section glass">
     <div class="section-head">
@@ -282,6 +331,8 @@
     <div class="table-wrap"><table class="table"><thead><tr><th>Strategy</th><th>Symbol</th><th>TF</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Avg R</th><th class="num">t</th><th class="num">1.5× spread</th><th class="num">No spread</th><th>Verdict</th></tr></thead><tbody id="bt"></tbody></table></div>
     <p class="foot-note">Net is in R: profit divided by the amount risked. "No spread" is the edge before any cost; around 0 means there is nothing for a cheaper account to rescue.</p>
   </section>
+  </div>
+
 </main>
 
 <footer class="footer">
@@ -344,7 +395,8 @@ async function refresh() {
   $('liveText').textContent = !ok ? 'MT5 not connected' : s.kill_switch ? 'Killed' : !running ? 'Paused' : s.trading_enabled ? 'Live · demo' : 'Watching';
   $('botBtn').textContent = running ? 'Pause bot' : 'Start bot';
   $('resetBtn').style.display = s.kill_switch ? '' : 'none';
-  $('meta').textContent = (s.jobs.length ? s.jobs.length + ' job' + (s.jobs.length > 1 ? 's' : '') : 'No jobs')
+  const nReal = s.jobs.filter(j => !j.watch).length, nWatch = s.jobs.length - nReal;
+  $('meta').textContent = (nReal ? nReal + ' trading job' + (nReal > 1 ? 's' : '') : 'No trading jobs') + (nWatch ? ` · ${nWatch} watch-only` : '')
     + ` · ${s.controls.risk_pct ? 'risk ' + s.controls.risk_pct + '% per trade' : 'lot ' + s.controls.lot} · max ${s.controls.max_open} open · ${s.controls.max_trades_day}/day · TP ${s.controls.tp_pips ? s.controls.tp_pips + ' pips' : 'strategy'} · daily stop ${L.max_daily_loss_pct}%`
     + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "experiment" ? "EXPERIMENT" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
     + ` · Telegram ${s.telegram ? (s.telegram_error ? 'error' : 'on') : 'off'}`
@@ -379,17 +431,24 @@ async function refresh() {
   $('trading').className = 'stat-value ' + (s.kill_switch ? 'text-red' : s.trading_enabled && running ? 'text-green' : 'text-yellow');
   $('tradingSub').textContent = s.trading_enabled ? 'orders go to the demo account' : 'TRADING_ENABLED=false · signals logged only';
 
-  $('jobs').innerHTML = s.jobs.length ? s.jobs.map(j => `<tr><td class="mono">${esc(j.key)}</td>
-      <td class="text-2 wrap" style="font-size:.75rem">SL ${j.params.sl_atr}×ATR · RR ${j.params.rr} · ${j.params.spread_frac >= 1 ? 'no filter' : 'spr ≤ ' + Math.round(j.params.spread_frac * 100) + '% SL'} · ${esc(j.params.session)}</td>
+  const jobRow = j => `<tr><td class="mono">${esc(j.key)}</td>
+      <td class="text-2 wrap" style="font-size:.75rem">${j.strategy === 'ny_sweep' ? 'stop beyond the spike' : 'SL ' + j.params.sl_atr + '×ATR'} · RR ${j.params.rr} · ${j.params.spread_frac >= 1 ? 'no filter' : 'spr ≤ ' + Math.round(j.params.spread_frac * 100) + '% SL'} · ${esc(j.params.session)}</td>
       <td class="num ${cls(j.test_avg_r)}">${j.test_avg_r == null ? '–' : signed(j.test_avg_r, 3)}</td>
       <td>${j.watch ? '<span class="badge badge-blue">watch only</span>' : j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td>
       ${(() => { const L = (s.live_stats || {})[j.key];
         return L && L.closed ? `<td class="num">${L.closed} · ${num(L.win_pct, 0)}% · <span class="${cls(L.avg_r)}">${signed(L.avg_r, 2)}R</span></td>`
           : `<td class="num text-3">${L && L.orders ? L.orders + ' open' : 'no trades yet'}</td>`; })()}
-      <td class="num ${cls(-((s.live_stats || {})[j.key] || {}).avg_slip)}">${((s.live_stats || {})[j.key] || {}).avg_slip == null ? '–' : signed(-s.live_stats[j.key].avg_slip, 2)}</td></tr>`).join('')
-    : '<tr><td colspan="6" class="empty">No strategies on. Tick one in the Strategies panel below and save.</td></tr>';
-  const ev = Object.entries(s.last_eval || {}).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
-  $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev} ` : 'Waiting for the first check… ') + (s.jobs.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
+      <td class="num ${cls(-((s.live_stats || {})[j.key] || {}).avg_slip)}">${((s.live_stats || {})[j.key] || {}).avg_slip == null ? '–' : signed(-s.live_stats[j.key].avg_slip, 2)}</td></tr>`;
+  const real = s.jobs.filter(j => !j.watch), watch = s.jobs.filter(j => j.watch);
+  $('jobs').innerHTML = real.length ? real.map(jobRow).join('')
+    : '<tr><td colspan="6" class="empty">No strategies trading. Tick one on the Strategies page and save.</td></tr>';
+  $('watchJobs').innerHTML = watch.length ? watch.map(jobRow).join('')
+    : '<tr><td colspan="6" class="empty">No watch-only jobs.</td></tr>';
+  const paper = watch.reduce((n, j) => n + (((s.live_stats || {})[j.key] || {}).closed || 0), 0);
+  $('watchNote').textContent = `${watch.length} watch-only job${watch.length === 1 ? '' : 's'}, ${paper} paper trade${paper === 1 ? '' : 's'} closed so far. They never send orders. ` + (real.length ? '' : '');
+  $('watchCount').textContent = watch.length ? '(' + watch.length + ')' : '';
+  const ev = Object.entries(s.last_eval || {}).filter(([k]) => real.some(j => j.key === k)).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
+  $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev ? ev + '. ' : ''}` : 'Waiting for the first check… ') + (real.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
 
   const caps = Object.entries(L.max_spread_points).map(([k, v]) => `${k} ${v}`).join(', ');
   $('limits').innerHTML = [
@@ -602,6 +661,17 @@ refresh = async function () {
   await _refresh2();
   try { const s = window.__lastStatus; if (s) renderBlues(s); } catch {}
 };
+
+// ---- pages (tabs); the page is kept in the address (#strategies) so refresh and back work
+const PAGES = [...document.querySelectorAll('.tab')].map(b => b.dataset.page);
+function showPage(name) {
+  if (!PAGES.includes(name)) name = 'overview';
+  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', b.dataset.page === name));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.dataset.page === name));
+}
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => { history.replaceState(null, '', '#' + b.dataset.page); showPage(b.dataset.page); });
+window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));
+showPage(location.hash.slice(1));
 
 refresh(); loadBacktest(); loadStrategies();
 setInterval(refresh, 3000);

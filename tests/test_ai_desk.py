@@ -348,3 +348,13 @@ def test_runner_keeps_symbols_apart_and_one_failing_symbol_does_not_stop_the_oth
     assert (tmp_path / "ai_desk_headlines_BTCUSD_pending.json").exists()
     st = r.status()
     assert st["desks"]["BTCUSD full"]["key"] == "ai_desk:BTCUSD:M5" and st["desks"]["BTCUSD core"]["key"] == "ai_desk_core:BTCUSD:M5"
+
+
+def test_feed_is_filled_live_and_seeded_from_the_log_after_restart(tmp_path):
+    r = ad.AIDeskRunner(FakeBot(), ad.DeskConfig(mode="paper"), state_dir=str(tmp_path))
+    d = ad.run_pipeline(candles(last=2000.95), ctx(), ad.DeskConfig(mode="paper"), SET, headlines=[])
+    ad.log_decision(d, r.log_path, "paper", {"success": True, "paper": True}, desk="core")
+    r2 = ad.AIDeskRunner(FakeBot(), ad.DeskConfig(mode="paper"), state_dir=str(tmp_path))
+    item = r2.status()["feed"][0]
+    assert item["desk"] == "core" and item["symbol"] == "XAUUSD" and item["filled"] and item["direction"] == "BUY"
+    assert item["votes"][0]["agent"] == "scan"

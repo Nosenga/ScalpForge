@@ -82,6 +82,84 @@
   .page { display:none; } .page.on { display:block; }
   .page[data-page=overview] .panel-grid.wide-left { grid-template-columns:1fr; }
   .page > .section, .page > .panel-grid, .page > .bento-grid { margin-bottom:1.25rem; }
+  /* ---- AI Desk ---- */
+  .ad-live { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--text-3); margin-right:.5rem; vertical-align:middle; }
+  .ad-live.on { background:var(--green); animation: adBeat 2s var(--ease) infinite; }
+  @keyframes adBeat { 0%,100% { box-shadow:0 0 0 0 rgba(0,230,118,.55); } 60% { box-shadow:0 0 0 8px rgba(0,230,118,0); } }
+  .ad-clock { display:flex; align-items:center; gap:.5rem; padding:.25rem .6rem; border:1px solid var(--border); border-radius:12px; background:var(--elevated); }
+  .ad-clock svg { transform:rotate(-90deg); }
+  .ad-clock-bg { fill:none; stroke:var(--border); stroke-width:3; }
+  .ad-clock-fg { fill:none; stroke:var(--blue); stroke-width:3; stroke-linecap:round; stroke-dasharray:94.25; transition:stroke-dashoffset 1s linear; }
+  .ad-seg { display:flex; flex-wrap:wrap; gap:.4rem; margin:.25rem 0 1rem; }
+  .ad-seg button { border:1px solid var(--border); background:var(--elevated); color:var(--text-2); border-radius:999px; padding:.3rem .8rem; font-size:.8125rem; cursor:pointer; transition:all .2s var(--ease); }
+  .ad-seg button:hover { border-color:var(--border-hover); color:var(--text); }
+  .ad-seg button[aria-selected=true] { background:var(--grad-primary); color:#fff; border-color:transparent; box-shadow:var(--glow-purple); }
+  .ad-pipe { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:.9rem; position:relative; }
+  @media (max-width:1100px) { .ad-pipe { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  @media (max-width:600px) { .ad-pipe { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .ad-node { position:relative; border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.8rem .6rem .7rem; text-align:center; min-height:150px;
+             transition:border-color .4s var(--ease), transform .3s var(--ease), box-shadow .4s var(--ease); }
+  .ad-node:hover { transform:translateY(-3px); border-color:var(--border-hover); }
+  .ad-node:not(:last-child)::after { content:''; position:absolute; top:44px; right:-.9rem; width:.9rem; height:2px; background:var(--border); }
+  .ad-node .ad-dot { position:absolute; top:41px; right:-.9rem; width:8px; height:8px; border-radius:50%; background:var(--blue); opacity:0; z-index:2; }
+  .ad-ava { width:52px; height:52px; margin:0 auto .45rem; border-radius:50%; display:grid; place-items:center; font-size:1.35rem; position:relative;
+            background:var(--elevated); border:2px solid var(--border); transition:all .4s var(--ease); }
+  .ad-name { font-weight:800; letter-spacing:.06em; font-size:.8rem; }
+  .ad-role { font-size:.65rem; color:var(--text-3); text-transform:uppercase; letter-spacing:.08em; margin-bottom:.45rem; }
+  .ad-chip { display:inline-block; font-size:.65rem; font-weight:700; padding:.12rem .5rem; border-radius:999px; background:var(--elevated); color:var(--text-3); }
+  .ad-why { font-size:.68rem; color:var(--text-2); margin-top:.4rem; line-height:1.3; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .v-approve .ad-ava { border-color:var(--green); color:var(--green); box-shadow:var(--glow-green); animation:adPulseG 2.4s var(--ease) infinite; }
+  .v-approve .ad-chip { background:rgba(0,230,118,.15); color:var(--green); }
+  .v-approve { border-color:rgba(0,230,118,.35); }
+  .v-veto .ad-ava { border-color:var(--red); color:var(--red); box-shadow:var(--glow-red); animation:adPulseR 1.6s var(--ease) infinite, adShake .5s var(--ease) 1; }
+  .v-veto .ad-chip { background:rgba(255,61,87,.15); color:var(--red); }
+  .v-veto { border-color:rgba(255,61,87,.35); }
+  .v-abstain .ad-ava { border-color:var(--blue); color:var(--blue); }
+  .v-abstain .ad-chip { background:rgba(59,130,246,.15); color:var(--blue); }
+  .v-idle { opacity:.55; }
+  .v-idle .ad-ava { animation:adBreath 3.5s var(--ease) infinite; }
+  @keyframes adPulseG { 0%,100% { box-shadow:0 0 0 0 rgba(0,230,118,.5); } 70% { box-shadow:0 0 0 12px rgba(0,230,118,0); } }
+  @keyframes adPulseR { 0%,100% { box-shadow:0 0 0 0 rgba(255,61,87,.55); } 70% { box-shadow:0 0 0 12px rgba(255,61,87,0); } }
+  @keyframes adBreath { 50% { transform:scale(.94); opacity:.7; } }
+  @keyframes adShake { 20%,60% { transform:translateX(-3px); } 40%,80% { transform:translateX(3px); } }
+  .ad-radar::before { content:''; position:absolute; inset:-2px; border-radius:50%; background:conic-gradient(from 0deg, rgba(59,130,246,.55), transparent 35%); animation:spin 2.2s linear infinite; }
+  .ad-radar span { position:relative; }
+  .ad-pipe.sweep .ad-node { animation:adIn .55s var(--ease) both; animation-delay:calc(var(--i) * 140ms); }
+  .ad-pipe.sweep .ad-node .ad-dot { animation:adFlow .5s var(--ease) both; animation-delay:calc(var(--i) * 140ms + 300ms); }
+  @keyframes adIn { 0% { transform:translateY(10px) scale(.96); opacity:.2; } 60% { transform:translateY(-4px) scale(1.02); opacity:1; } 100% { transform:none; } }
+  @keyframes adFlow { 0% { opacity:0; transform:translateX(-6px); } 30% { opacity:1; } 100% { opacity:0; transform:translateX(14px); } }
+  .ad-verdict { margin:1rem 0 .25rem; padding:.7rem 1rem; border-radius:12px; border:1px solid var(--border); background:var(--elevated); font-size:.875rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+  .ad-verdict.go { border-color:rgba(0,230,118,.45); background:rgba(0,230,118,.07); animation:adGlow 2.5s var(--ease) infinite; }
+  .ad-verdict.no { border-color:rgba(255,61,87,.4); background:rgba(255,61,87,.06); }
+  @keyframes adGlow { 50% { box-shadow:var(--glow-green); } }
+  .ad-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:1.25rem; margin-top:1.25rem; }
+  @media (max-width:900px) { .ad-grid { grid-template-columns:1fr; } }
+  .ad-h3 { font-size:1rem; margin:0 0 .6rem; display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+  .ad-rings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+  .ad-ring { border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.75rem; text-align:center; }
+  .ad-ring svg { transform:rotate(-90deg); }
+  .ad-ring .bg { fill:none; stroke:var(--border); stroke-width:6; }
+  .ad-ring .fg { fill:none; stroke-width:6; stroke-linecap:round; stroke-dasharray:213.6; stroke-dashoffset:var(--off); animation:adRingIn 1.4s var(--ease) both; }
+  @keyframes adRingIn { from { stroke-dashoffset:213.6; } to { stroke-dashoffset:var(--off); } }
+  .ad-ring .wrap { position:relative; width:84px; height:84px; margin:0 auto .4rem; }
+  .ad-ring .mid { position:absolute; inset:0; display:grid; place-items:center; font-family:var(--font-mono); font-size:.8rem; line-height:1.1; }
+  .ad-ring.collecting .fg { stroke:var(--blue); } .ad-ring.pass .fg { stroke:var(--green); } .ad-ring.kill .fg { stroke:var(--red); }
+  .ad-ring.kill { animation:adPulseR 1.8s infinite; }
+  .ad-ring .t { font-size:.75rem; font-weight:700; } .ad-ring .s { font-size:.7rem; color:var(--text-2); }
+  .ad-tiles { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; margin-top:.75rem; }
+  .ad-tiles .tile { padding:.75rem; } .ad-tiles .v { font-size:1.25rem; font-weight:700; }
+  .ad-chk { font-size:.75rem; font-weight:400; color:var(--text-2); display:flex; gap:.3rem; align-items:center; margin-left:auto; }
+  .ad-feed { max-height:430px; overflow:auto; display:flex; flex-direction:column; gap:.45rem; padding-right:.25rem; }
+  .ad-item { display:grid; grid-template-columns:auto 1fr auto; gap:.6rem; align-items:center; border:1px solid var(--border); background:var(--card); border-radius:12px; padding:.5rem .7rem; font-size:.8rem; }
+  .ad-item.new { animation:adSlide .6s var(--ease) both, adFlash 1.8s var(--ease) 1; }
+  .ad-item.dim { opacity:.55; }
+  @keyframes adSlide { from { opacity:0; transform:translateX(-14px); } to { opacity:1; transform:none; } }
+  @keyframes adFlash { 0% { border-color:var(--purple); box-shadow:var(--glow-purple); } 100% { border-color:var(--border); box-shadow:none; } }
+  .ad-dots { display:flex; gap:3px; margin-top:.25rem; }
+  .ad-dots i { width:9px; height:9px; border-radius:50%; background:var(--border); display:inline-block; }
+  .ad-dots i.APPROVE { background:var(--green); } .ad-dots i.VETO { background:var(--red); } .ad-dots i.ABSTAIN { background:var(--blue); opacity:.6; }
+  .ad-empty { text-align:center; color:var(--text-3); padding:2rem 1rem; border:1px dashed var(--border); border-radius:12px; }
+  .ad-empty .ad-ava { margin-bottom:.6rem; }
 </style>
 </head>
 <body>
@@ -300,16 +378,36 @@
 
   <div class="page" data-page="aidesk" role="tabpanel">
   <!-- AI Desk (strategies/ai_desk.py) -->
-  <section class="section glass" id="aidesk">
+  <section class="section glass ad" id="aidesk">
     <div class="section-head">
-      <h2 class="section-title">AI Desk <span class="badge badge-yellow" style="margin-left:.5rem">paper test · unproven</span></h2>
-      <div class="controls"><span id="adMode"></span></div>
+      <h2 class="section-title"><span class="ad-live" id="adLive"></span> AI Desk <span class="badge badge-yellow" style="margin-left:.5rem">paper test · unproven</span></h2>
+      <div class="controls">
+        <div class="ad-clock" id="adClockBox" title="Time until the next M5 candle closes and the desk votes">
+          <svg viewBox="0 0 36 36" width="36" height="36"><circle class="ad-clock-bg" cx="18" cy="18" r="15"/><circle class="ad-clock-fg" id="adClockArc" cx="18" cy="18" r="15"/></svg>
+          <div><div class="label" style="margin:0">next vote</div><div class="mono" id="adClock">–:–</div></div>
+        </div>
+        <span id="adMode"></span>
+      </div>
     </div>
-    <div class="risk-box" style="display:flex;margin-bottom:1rem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Kill rule:</b> <span id="adRule"></span>. Backtest (reports/ai_desk.md): +0.05R per trade, walk-forward +0.02R, so no proven edge. Mode is set in .env (AI_DESK_MODE=off | paper | demo).</span></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Desk</th><th>Agents</th><th class="num">Trading days</th><th class="num">Closed</th><th class="num">Avg R</th><th class="num">t</th><th>Kill rule</th></tr></thead><tbody id="adDesks"></tbody></table></div>
-    <h3 style="margin:1.25rem 0 .5rem;font-size:1rem">Last vote</h3>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Desk</th><th>Candle (UTC)</th><th>Votes</th><th>Chief</th></tr></thead><tbody id="adLast"></tbody></table></div>
-    <p class="text-3" style="font-size:.8125rem;margin-top:.75rem" id="adNews"></p>
+    <div class="ad-seg" id="adSeg" role="tablist" aria-label="Desk"></div>
+    <div class="ad-pipe" id="adPipe" aria-live="polite"></div>
+    <div class="ad-verdict" id="adVerdict"></div>
+
+    <div class="ad-grid">
+      <div>
+        <h3 class="ad-h3">Kill rule <span class="text-3" style="font-weight:400;font-size:.75rem" id="adRule"></span></h3>
+        <div class="ad-rings" id="adRings"></div>
+        <div class="ad-tiles">
+          <div class="tile"><div class="label">Headlines saved</div><div class="v mono" id="adHead">0</div><div class="ctl-hint">with gold/BTC's 30-min move</div></div>
+          <div class="tile"><div class="label">Waiting 30 min</div><div class="v mono" id="adPend">0</div><div class="ctl-hint">state/ai_desk_headlines*.jsonl</div></div>
+        </div>
+      </div>
+      <div>
+        <h3 class="ad-h3">Decision feed <label class="ad-chk"><input type="checkbox" id="adOnlySetups" checked> setups only</label></h3>
+        <div class="ad-feed" id="adFeed"></div>
+      </div>
+    </div>
+    <p class="text-3" style="font-size:.75rem;margin-top:1rem">Backtest (reports/ai_desk.md): gold +0.05R per trade, walk-forward +0.02R (no proven edge); BTC loses (−0.13R). Mode is set in .env: AI_DESK_MODE=off | paper | demo.</p>
   </section>
   </div>
 
@@ -678,28 +776,114 @@ refresh = async function () {
   try { const s = window.__lastStatus; if (s) renderBlues(s); } catch {}
 };
 
-// ---- AI Desk
+// ---- AI Desk: animated agent pipeline, kill-rule rings, live decision feed
+const AD_AGENTS = [
+  {id: 'scan', name: 'SCAN', role: 'Charts', g: '◎'}, {id: 'crawler', name: 'CRAWLER', role: 'News', g: '☰'},
+  {id: 'social', name: 'SOCIAL', role: 'Mood', g: '◐'}, {id: 'vet', name: 'VET', role: 'Trend', g: '✓'},
+  {id: 'size', name: 'SIZE', role: 'Math', g: '⚖'}, {id: 'risk', name: 'RISK', role: 'Rules', g: '⛨'},
+  {id: 'chief', name: 'CHIEF', role: 'Lead', g: '★'}, {id: 'fills', name: 'FILLS', role: 'Orders', g: '⇄'}];
+const AD = {sel: null, animated: {}, seen: null, head: 0, on: false};
+const adCls = (v) => ({APPROVE: 'v-approve', VETO: 'v-veto', ABSTAIN: 'v-abstain'}[v] || 'v-idle');
+const adShort = (t, n = 90) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const adLabel = (k, x) => `${x ? x.symbol : k.split(' ')[0]} · ${(x ? x.desk : k.split(' ')[1]) === 'core' ? 'Core' : 'Full'}`;
+
+function adNodes(last) {
+  const votes = {}; (last ? last.votes : []).forEach(v => votes[v.agent] = v);
+  return AD_AGENTS.map((a, i) => {
+    let v = votes[a.id], verdict = v ? v.verdict : null, why = v ? v.reason : (last ? 'not reached: no setup on this candle' : 'waiting for the first vote');
+    if (a.id === 'chief' && last) { verdict = last.chief; why = last.reason; }
+    if (a.id === 'fills') { verdict = last && last.filled ? 'APPROVE' : null; why = last && last.filled ? `${AD.mode === 'demo' ? 'order sent' : 'paper trade opened'} (${last.direction || ''})` : 'no trade on this candle'; }
+    if (v && /switched off/.test(v.reason)) verdict = null;
+    const chip = verdict ? (a.id === 'fills' ? (AD.mode === 'demo' ? 'SENT' : 'PAPER') : verdict) : 'IDLE';
+    const radar = a.id === 'scan' && AD.on && (!last || !last.direction) ? ' ad-radar' : '';
+    return `<div class="ad-node ${adCls(verdict)}" style="--i:${i}" title="${esc(a.name)}: ${esc(why)}">
+      <div class="ad-ava${radar}"><span>${a.g}</span></div><div class="ad-name">${a.name}</div><div class="ad-role">${a.role}</div>
+      <span class="ad-chip">${esc(chip)}</span><div class="ad-why">${esc(adShort(why, 80))}</div><i class="ad-dot"></i></div>`;
+  }).join('');
+}
+
+function adRing(k, x) {
+  const r = x.kill_rule, p = Math.min(1, (r.trading_days || 0) / (r.days_needed || 60)), C = 213.6;
+  return `<div class="ad-ring ${esc(r.status)}" title="${esc(r.text)}">
+    <div class="wrap"><svg viewBox="0 0 84 84" width="84" height="84"><circle class="bg" cx="42" cy="42" r="34"/>
+      <circle class="fg" cx="42" cy="42" r="34" style="--off:${(C * (1 - p)).toFixed(1)}"/></svg>
+      <div class="mid"><div><b>${esc(r.trading_days)}</b>/${esc(r.days_needed)}<br><span class="text-3" style="font-size:.6rem">days</span></div></div></div>
+    <div class="t">${esc(adLabel(k, x))}</div>
+    <div class="s">${esc(r.trades)} trades · ${r.avg_r == null ? '–' : signed(r.avg_r, 3) + 'R'} · t ${r.t == null ? '–' : esc(r.t)}</div>
+    <span class="badge ${{collecting: 'badge-blue', pass: 'badge-green', kill: 'badge-red'}[r.status] || 'badge-blue'}" style="margin-top:.35rem">${esc(r.status)}</span></div>`;
+}
+
+function adFeed(feed, force) {
+  const only = $('adOnlySetups').checked;
+  const items = (feed || []).filter(f => !only || f.direction);
+  const fsig = only + '|' + items.map(f => f.time + f.symbol + f.desk).join(',') + AD.on;
+  if (!force && AD.feedSig === fsig) return;
+  AD.feedSig = fsig;
+  const first = AD.seen === null; AD.seen = AD.seen || new Set();
+  if (!items.length) { $('adFeed').innerHTML = `<div class="ad-empty">${AD.on ? 'No setups yet. SCAN looks near the Asian high/low between 09:00 and 17:00 your time.' : 'AI Desk is off.'}</div>`; return; }
+  $('adFeed').innerHTML = items.map(f => {
+    const key = `${f.time}|${f.symbol}|${f.desk}`, isNew = !first && !AD.seen.has(key); AD.seen.add(key);
+    const dots = AD_AGENTS.slice(0, 6).map(a => { const v = (f.votes || []).find(x => x.agent === a.id); return `<i class="${v ? esc(v.verdict) : ''}" title="${a.name}: ${esc(v ? v.verdict + ' · ' + v.reason : 'not reached')}"></i>`; }).join('');
+    const chief = f.chief || 'ABSTAIN';
+    return `<div class="ad-item${isNew ? ' new' : ''}${f.direction ? '' : ' dim'}">
+      <div class="mono text-3" style="font-size:.7rem">${fmtClock(f.time)}</div>
+      <div><b>${esc(f.symbol)}</b> <span class="text-3">${f.desk === 'core' ? 'core' : 'full'}</span> ${f.direction ? sideBadge(f.direction) : ''}
+        <div class="ad-dots">${dots}</div><div class="text-3" style="font-size:.7rem;margin-top:.2rem">${esc(adShort(f.reason, 110))}</div></div>
+      <div><span class="badge ${{APPROVE: 'badge-green', VETO: 'badge-red'}[chief] || 'badge-blue'}">${f.filled ? (f.paper ? 'PAPER' : 'SENT') : esc(chief)}</span></div></div>`;
+  }).join('');
+}
+
+function adCount(el, to) {
+  const from = Number(el.dataset.v || 0); el.dataset.v = to;
+  if (from === to) { el.textContent = to; return; }
+  const t0 = performance.now(), dur = 700;
+  const step = (t) => { const p = Math.min(1, (t - t0) / dur); el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
 function renderDesk(s) {
   const d = s.ai_desk; if (!d) return;
-  const on = d.mode !== 'off';
-  $('adMode').innerHTML = `<span class="badge ${on ? (d.mode === 'demo' ? 'badge-yellow' : 'badge-green') : 'badge-blue'}">${esc(d.mode)}</span>`;
+  AD.on = d.mode !== 'off'; AD.mode = d.mode;
+  $('adLive').className = 'ad-live' + (AD.on && s.bot_running ? ' on' : '');
+  $('adMode').innerHTML = `<span class="badge ${AD.on ? (d.mode === 'demo' ? 'badge-yellow' : 'badge-green') : 'badge-blue'}">${esc(d.mode)}</span>`;
+  $('adClockBox').style.display = AD.on ? '' : 'none';
   $('adRule').textContent = d.rule;
-  const badge = {collecting: 'badge-blue', pass: 'badge-green', kill: 'badge-red'};
-  const desks = Object.entries(d.desks || {});
-  $('adDesks').innerHTML = desks.map(([name, x]) => { const k = x.kill_rule;
-    return `<tr><td><b>${esc(x.symbol || '')}</b> ${esc(x.desk === 'core' ? 'Core (SCAN + SIZE + RISK)' : 'Full pipeline')}</td><td class="mono" style="font-size:.75rem">${esc(x.agents.join(' '))}</td>
-      <td class="num">${esc(k.trading_days)} / ${esc(k.days_needed)}</td><td class="num">${esc(k.trades)}</td>
-      <td class="num ${k.avg_r == null ? '' : cls(k.avg_r)}">${k.avg_r == null ? '–' : signed(k.avg_r, 3)}</td><td class="num">${k.t == null ? '–' : esc(k.t)}</td>
-      <td><span class="badge ${badge[k.status] || 'badge-blue'}">${esc(k.status)}</span> <span class="text-3" style="font-size:.75rem">${esc(k.text)}</span></td></tr>`; }).join('')
-    || '<tr><td colspan="7" class="empty">AI Desk is off</td></tr>';
-  const vb = {APPROVE: 'badge-green', VETO: 'badge-red', ABSTAIN: 'badge-blue'};
-  const last = Object.entries(d.last || {});
-  $('adLast').innerHTML = last.map(([name, x]) => `<tr><td>${esc(name)}</td><td class="mono">${esc(x.candle)}</td>
-      <td>${x.votes.map(v => `<span class="badge ${vb[v.verdict] || ''}" title="${esc(v.reason)}" style="margin:0 .2rem .2rem 0">${esc(v.agent.toUpperCase())}</span>`).join('')}</td>
-      <td><span class="badge ${vb[x.chief] || ''}">${esc(x.chief)}</span> <span class="text-3" style="font-size:.75rem">${esc(x.reason)}</span></td></tr>`).join('')
-    || `<tr><td colspan="4" class="empty">${on ? 'Waiting for the next M5 candle to close' : 'AI Desk is off'}</td></tr>`;
-  $('adNews').textContent = on ? `Headline dataset: ${d.headlines_logged} saved with their 30-minute gold move, ${d.headlines_pending} waiting (state/ai_desk_headlines.jsonl).` : '';
+  const keys = Object.keys(d.desks || {});
+  if (!keys.includes(AD.sel)) AD.sel = keys[0] || null;
+  const seg = keys.map(k => `<button role="tab" data-k="${esc(k)}" aria-selected="${k === AD.sel}">${esc(adLabel(k, d.desks[k]))}</button>`).join('');
+  if (AD.seg !== seg) { AD.seg = seg; $('adSeg').innerHTML = seg; }
+  const last = AD.sel ? (d.last || {})[AD.sel] : null;
+  const pipe = $('adPipe'), sig = `${AD.sel}|${last ? last.candle : ''}|${last ? last.chief : ''}`;
+  if (AD.pipeSig !== sig + d.mode) {                    // rebuild only on a new vote, so the pulses don't restart
+    AD.pipeSig = sig + d.mode;
+    pipe.classList.remove('sweep'); pipe.innerHTML = adNodes(last);
+    if (last && AD.animated[AD.sel] !== sig) {         // a new candle was voted on: play the sweep once
+      AD.animated[AD.sel] = sig; void pipe.offsetWidth; pipe.classList.add('sweep');
+    }
+  }
+  const v = $('adVerdict');
+  if (!AD.on) { v.className = 'ad-verdict'; v.innerHTML = 'AI Desk is <b>off</b>. Set AI_DESK_MODE=paper in .env and restart ScalpForge.'; }
+  else if (!last) { v.className = 'ad-verdict'; v.innerHTML = '<span class="animate-spin" style="display:inline-block">◌</span> Waiting for the next closed M5 candle…'; }
+  else {
+    v.className = 'ad-verdict ' + (last.chief === 'APPROVE' ? 'go' : last.chief === 'VETO' ? 'no' : '');
+    v.innerHTML = `<b>CHIEF</b> <span class="badge ${{APPROVE: 'badge-green', VETO: 'badge-red'}[last.chief] || 'badge-blue'}">${esc(last.chief)}</span>
+      ${last.direction ? sideBadge(last.direction) : ''} <span class="text-2">${esc(last.reason)}</span><span class="text-3 mono" style="margin-left:auto;font-size:.75rem">candle ${esc(last.candle)} UTC</span>`;
+  }
+  const rings = keys.map(k => adRing(k, d.desks[k])).join('') || '<div class="ad-empty">No desks</div>';
+  if (AD.rings !== rings) {
+    AD.rings = rings; $('adRings').innerHTML = rings;     // the ring fills itself with a CSS animation
+  }
+  adCount($('adHead'), d.headlines_logged || 0); adCount($('adPend'), d.headlines_pending || 0);
+  adFeed(d.feed);
 }
+$('adSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (!b) return; AD.sel = b.dataset.k; const s = window.__lastStatus; if (s) renderDesk(s); });
+$('adOnlySetups').addEventListener('change', () => { const s = window.__lastStatus; if (s && s.ai_desk) adFeed(s.ai_desk.feed, true); });
+setInterval(() => {                                     // countdown to the next M5 close (+ a few seconds for the bot's poll)
+  if (!AD.on) return;
+  const now = Date.now(), period = 300000, left = period - (now % period);
+  $('adClock').textContent = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`;
+  $('adClockArc').style.strokeDashoffset = (94.25 * left / period).toFixed(2);
+}, 1000);
 const _refresh3 = refresh;
 refresh = async function () {
   await _refresh3();

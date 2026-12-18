@@ -57,6 +57,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import deque
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field, replace
@@ -642,6 +643,37 @@ class AIDeskRunner:
         self.last_candle: Dict[str, Any] = {}
         self.last: Dict[str, Dict[str, Any]] = {}
         self._status_cache = (None, None)
+        self.feed: deque = deque(maxlen=40)          # newest decisions for the dashboard's live feed
+        self._seed_feed()
+
+    @staticmethod
+    def feed_item(row: Dict[str, Any]) -> Dict[str, Any]:
+        """A log row (or a fresh decision turned into one) -> a compact item for the dashboard feed."""
+        votes = [{"agent": a["agent"], "verdict": a["verdict"], "reason": a["reason"]} for a in row.get("agents", [])]
+        scan = next((a for a in row.get("agents", []) if a["agent"] == "scan"), {})
+        fill = row.get("fill") or {}
+        return {"time": row.get("time"), "candle": row.get("candle"), "symbol": row.get("symbol") or "XAUUSD",
+                "desk": row.get("desk", "full"), "mode": row.get("mode"), "votes": votes,
+                "direction": (scan.get("data") or {}).get("direction"),
+                "chief": row.get("chief", {}).get("verdict"), "reason": row.get("chief", {}).get("reason"),
+                "filled": bool(fill.get("success")), "paper": bool(fill.get("paper"))}
+
+    def _seed_feed(self) -> None:
+        """After a restart, fill the feed from the end of the log."""
+        try:
+            with open(self.log_path, "rb") as f:
+                start = max(0, os.path.getsize(self.log_path) - 200_000)
+                f.seek(start)
+                lines = f.read().decode("utf-8", "replace").splitlines()[1 if start else 0:]   # first may be cut
+        except OSError:
+            return
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("type", "decision") == "decision":
+                self.feed.appendleft(self.feed_item(row))
 
     @property
     def enabled(self) -> bool:
@@ -727,6 +759,10 @@ class AIDeskRunner:
             decision = run_pipeline(m5, ctx, cfg, s, headlines=news if news is not None else [])
             fill = fills_agent(decision["order"], mode, s, self.bot, key=key) if decision["order"] else None
             log_decision(decision, self.log_path, mode, fill, desk=desk)
+            self.feed.appendleft(self.feed_item({
+                "time": now.isoformat(timespec="seconds"), "candle": decision["candle"], "symbol": sym, "desk": desk,
+                "mode": mode, "agents": [asdict(r) for r in decision["results"]],
+                "chief": asdict(decision["chief"]), "fill": fill}))
             self.tally[(sym, desk)].add(decision, bool(fill and fill.get("success")))
             self.last[f"{sym} {desk}"] = decision
             out[f"{sym} {desk}"] = decision
@@ -740,7 +776,7 @@ class AIDeskRunner:
         t, cached = self._status_cache
         now = datetime.now(timezone.utc)
         if cached is not None and t and (now - t).total_seconds() < 60:
-            return {**cached, "last": self._last_votes()}
+            return {**cached, "last": self._last_votes(), "feed": list(self.feed)[:25]}
         desks = {}
         n_head = 0
         for sym in self.symbols:
@@ -759,10 +795,11 @@ class AIDeskRunner:
                "rule": f"After {KILL_DAYS} trading days: below {KILL_MIN_R:+.2f}R per trade or t below {KILL_MIN_T} "
                        "= switch off for good, no tuning"}
         self._status_cache = (now, out)
-        return {**out, "last": self._last_votes()}
-
+        return {**out, "last": self._last_votes(), "feed": list(self.feed)[:25]}
     def _last_votes(self) -> Dict[str, Any]:
-        return {d: {"candle": x["candle"], "chief": x["chief"].verdict, "reason": x["chief"].reason,
+        return {d: {"candle": x["candle"], "symbol": x.get("symbol"), "filled": bool(x.get("order")),
+                    "direction": x["results"][0].data.get("direction"),
+                    "chief": x["chief"].verdict, "reason": x["chief"].reason,
                     "votes": [{"agent": r.agent, "verdict": r.verdict, "reason": r.reason} for r in x["results"]]}
                 for d, x in self.last.items()}
 

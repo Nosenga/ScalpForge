@@ -30,7 +30,8 @@ class BluesChaserEngine:
                  tag="BluesChaser",
                  retry_seconds=5.0,
                  connector=mt5_connector,
-                 logger=None):
+                 logger=None,
+                 broker_tp=True):
 
         self.symbol = symbol
         self.max_basket_size = max_basket_size
@@ -41,6 +42,9 @@ class BluesChaserEngine:
         self.retry_seconds = retry_seconds         # pause after a refused order
         self.connector = connector
         self.logger = logger                       # logger(kind, message, **extra); None = print
+        # broker_tp: the take-profit is placed on the MT5 order, so the broker closes the win at that
+        # price (a limit fill: no exit slippage, no 0.25 s loop delay). False = close at market (old way).
+        self.broker_tp = broker_tp
         self.basket = []                           # active trades, each with its MT5 ticket
         self._paused_until = 0.0
         self.adopt_open_positions()
@@ -77,7 +81,8 @@ class BluesChaserEngine:
         for trade in self.basket[:]:
             if trade['ticket'] not in live:
                 self.basket.remove(trade)
-                self.log(f"GONE {trade['direction']} | TICKET: {trade['ticket']} | closed in MT5 (stop loss or manual)")
+                self.log(f"GONE {trade['direction']} | TICKET: {trade['ticket']} | closed in MT5 "
+                         f"({'take profit, ' if self.broker_tp else ''}stop loss or manual)")
 
     @staticmethod
     def _trade(ticket, direction, entry_price, volume, sl):
@@ -92,7 +97,8 @@ class BluesChaserEngine:
         direction = 'BUY' if random.random() > 0.5 else 'SELL'
 
         res = self.connector.send_order(self.symbol, direction, self.volume,
-                                        sl_distance=self.stop_distance, tp_distance=None,
+                                        sl_distance=self.stop_distance,
+                                        tp_distance=self.target_profit if self.broker_tp else None,
                                         comment=self.tag)
         if not res.get('success'):
             self.log(f"REFUSED {direction} | {res.get('reason')} | retry in {self.retry_seconds:.0f}s",
@@ -127,7 +133,9 @@ class BluesChaserEngine:
         self.sync_with_broker()
 
         # --- STEP 1: THE "BLUES" CHECK (MICRO-PROFIT HARVEST) ---
-        for trade in self.basket[:]:
+        # With broker_tp, MT5 closes winners itself at the target; sync_with_broker() above has already
+        # dropped them and STEP 3 replaces them. Closing at market here would only add slippage.
+        for trade in ([] if self.broker_tp else self.basket[:]):
             if self.trade_pnl(trade, price) >= self.target_profit:
                 if self.close_position(trade, reason="IN THE BLUES - GRABBED CASH"):
                     self.open_position()  # IMMEDIATE REPLENISHMENT

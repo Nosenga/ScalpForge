@@ -49,3 +49,13 @@ def test_paper_stop_and_time_exit(tmp_path, monkeypatch):
     b.paper[job["key"]]["opened"] -= timedelta(hours=4)
     b._paper_check()
     assert "time exit" in b.events[0]["msg"]
+
+
+def test_asia_range_paper_trade_exits_at_16_ny(tmp_path, monkeypatch):
+    from zoneinfo import ZoneInfo
+    b, _ = make_bot(tmp_path, monkeypatch, [{"bid": 100.0, "ask": 100.3}])
+    job = {"key": "asia_range:XAUUSD:M5", "strategy": "asia_range", "symbol": "XAUUSD", "tf": "M5"}
+    b._paper_open(job, "BUY", 2.0, 6.0, {"digits": 2})
+    t = b.paper["asia_range:XAUUSD:M5"]
+    ny = t["exit_at"].astimezone(ZoneInfo("America/New_York"))
+    assert (ny.hour, ny.minute) == (16, 0) and t["exit_at"] > botmod._now()

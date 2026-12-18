@@ -288,7 +288,7 @@ class Bot:
 
     SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
              "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS",
-             "ny_sweep": "NYSWEEP"}
+             "ny_sweep": "NYSWEEP", "asia_range": "ASIA"}
 
     @classmethod
     def _tag(cls, job):
@@ -318,7 +318,14 @@ class Bot:
         side = 1 if action == "BUY" else -1
         entry = q["ask"] if side == 1 else q["bid"]
         d = meta["digits"]
-        paper[job["key"]] = {"side": side, "entry": entry, "sl": entry - side * sl_dist,
+        exit_at = None
+        if job.get("strategy") == "asia_range":          # tested with a 16:00 New York time exit
+            from zoneinfo import ZoneInfo
+            from .strategies import ASIA_EXIT_NY_MIN
+            ny = _now().astimezone(ZoneInfo("America/New_York"))
+            cut = ny.replace(hour=ASIA_EXIT_NY_MIN // 60, minute=ASIA_EXIT_NY_MIN % 60, second=0, microsecond=0)
+            exit_at = (cut if cut > ny else cut + timedelta(days=1)).astimezone(timezone.utc)
+        paper[job["key"]] = {"exit_at": exit_at, "side": side, "entry": entry, "sl": entry - side * sl_dist,
                              "tp": entry + side * tp_dist, "risk": sl_dist, "opened": _now(),
                              "symbol": job["symbol"], "tf": job["tf"]}
         self.log("paper", f"{job['key']} paper {action} @ {entry:.{d}f} SL {entry - side * sl_dist:.{d}f} "
@@ -337,7 +344,8 @@ class Bot:
             held = (_now() - t["opened"]).total_seconds() / 60
             why = ("stop loss" if moved <= -t["risk"] else
                    "take profit" if px * t["side"] >= t["tp"] * t["side"] else
-                   "time exit" if held >= MAX_HOLD[t["tf"]] * TF_MINUTES[t["tf"]] else None)
+                   "time exit" if (_now() >= t["exit_at"] if t.get("exit_at") else
+                                   held >= MAX_HOLD[t["tf"]] * TF_MINUTES[t["tf"]]) else None)
             if why is None:
                 continue
             # a real stop/target order fills at its level, so don't count the overshoot between polls

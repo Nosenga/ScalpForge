@@ -41,12 +41,12 @@ def test_orders_carry_symbol_volume_and_stop():
     bot.manage_basket(c.get_tick("XAUUSD"))
     assert len(bot.basket) == 3 and len(c.open) == 3
     for sym, _d, vol, sl, tp, tag in c.sent:
-        assert (sym, vol, sl, tp, tag) == ("XAUUSD", 0.02, 100.0, None, "BluesChaser")
+        assert (sym, vol, sl, tp, tag) == ("XAUUSD", 0.02, 100.0, 0.5, "BluesChaser")   # TP sent to MT5
 
 
 def test_harvest_closes_the_right_ticket_and_replaces_it():
     c = FakeConnector()
-    bot = BluesChaserEngine(max_basket_size=1, connector=c)
+    bot = BluesChaserEngine(max_basket_size=1, connector=c, broker_tp=False)   # old way: close at market
     bot.manage_basket(c.get_tick("XAUUSD"))
     first = bot.basket[0]
     move = 1.0 if first["direction"] == "BUY" else -1.0
@@ -81,3 +81,18 @@ def test_pnl_uses_bid_for_buys_and_ask_for_sells():
     p = {"bid": 2300.0, "ask": 2300.3}
     assert BluesChaserEngine.trade_pnl({"direction": "BUY", "entry_price": 2300.3}, p) < 0
     assert BluesChaserEngine.trade_pnl({"direction": "SELL", "entry_price": 2300.0}, p) < 0
+
+
+def test_broker_take_profit_is_not_closed_at_market_and_is_replaced():
+    c = FakeConnector()
+    bot = BluesChaserEngine(max_basket_size=1, connector=c, retry_seconds=0)
+    bot.manage_basket(c.get_tick("XAUUSD"))
+    first = bot.basket[0]
+    assert c.sent[0][4] == 0.5
+    move = 1.0 if first["direction"] == "BUY" else -1.0
+    c.bid, c.ask = c.bid + move, c.ask + move
+    bot.manage_basket(c.get_tick("XAUUSD"))          # in profit, but MT5 has not filled the TP yet
+    assert c.closed == [] and bot.basket[0]["ticket"] == first["ticket"]
+    del c.open[first["ticket"]]                       # MT5 fills the take-profit
+    bot.manage_basket(c.get_tick("XAUUSD"))
+    assert c.closed == [] and len(bot.basket) == 1 and bot.basket[0]["ticket"] != first["ticket"]

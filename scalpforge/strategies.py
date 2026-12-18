@@ -197,9 +197,50 @@ STRATEGIES = {
     "london_orb": london_orb,
     "ma_cross": ma_cross,            # added last so the ML filter's strategy ids don't shift
 }
+def asia_range(df):
+    """Asian-range breakout, traded WITH the break (gold M5, watch-only forward test from 2026-12-18).
+
+    Frozen at the best variant of reports/scripts/asia_break.py (Jul 2025-Dec 2026, full costs;
+    +0.10R on 303 trades, t 1.4, 5 of 6 windows positive, but it FAILED the walk-forward pick, so it is unproven):
+    range = high/low from 19:00 to 03:00 New York time; between 03:00 and 11:00 NY the FIRST candle that
+    closes beyond the range gives the signal (one a day); stop at the middle of the range; target 3R;
+    time exit 16:00 NY (the bot reads ASIA_EXIT_NY_MIN). Returns (signal, target, stop) Series.
+    """
+    from zoneinfo import ZoneInfo
+    ny = df["time"].dt.tz_localize("UTC").dt.tz_convert(ZoneInfo("America/New_York"))
+    mins = (ny.dt.hour * 60 + ny.dt.minute).to_numpy()
+    day = ny.dt.tz_localize(None).dt.normalize()
+    sess = day.where(mins < 19 * 60, day + pd.Timedelta(days=1)).to_numpy()   # evening belongs to the next day
+    asia = (mins >= 19 * 60) | (mins < 3 * 60)
+    h, l, c = df["high"].to_numpy(float), df["low"].to_numpy(float), df["close"].to_numpy(float)
+    g = pd.DataFrame({"s": sess, "h": h, "l": l})[asia].groupby("s")
+    rh, rl, cnt = g["h"].max(), g["l"].min(), g["h"].size()
+    n = len(df)
+    sig, stop = np.zeros(n, int), np.full(n, np.nan)
+    seen = set()
+    for i in np.flatnonzero((mins >= 3 * 60) & (mins < 11 * 60)):
+        d = sess[i]
+        if d in seen or d not in rh.index or cnt[d] < 48:       # need most of the Asia session (4h of M5)
+            continue
+        H, L = rh[d], rl[d]
+        side = 1 if c[i] > H else -1 if c[i] < L else 0
+        if side == 0:
+            continue
+        seen.add(d)
+        dist = (c[i] - (H + L) / 2) * side
+        if dist > 0:
+            sig[i], stop[i] = side, dist
+    idx = df.index
+    stop_s = pd.Series(stop, index=idx)
+    return pd.Series(sig, index=idx), 3.0 * stop_s, stop_s
+
+
+ASIA_EXIT_NY_MIN = 16 * 60
+
+
 # Not in STRATEGIES (so the ATR grid of research/walkforward doesn't run it): its stop is structural.
 # Tested with reports/scripts/nas_sweep.py. The bot and signals() accept it by name.
-EXTRA_STRATEGIES = {"ny_sweep": ny_sweep}
+EXTRA_STRATEGIES = {"ny_sweep": ny_sweep, "asia_range": asia_range}
 
 
 # Live-only strategies: they act INSIDE the forming candle, so the candle backtester can't run them.

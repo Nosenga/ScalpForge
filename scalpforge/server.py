@@ -63,6 +63,7 @@ def _status() -> dict:
         "jobs": BOT.jobs, "live_stats": BOT.live_stats(), "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "deals": [],
         "blues": BOT.blues.status(),
+        "ai_desk": BOT.ai_desk.status(),
         "mt5_login": mt5_link.login_info(),     # account number and server only, never the password
     }
     try:

@@ -130,6 +130,7 @@
     <button class="tab" role="tab" data-page="watch">Watch-only <span class="tab-n" id="watchCount"></span></button>
     <button class="tab" role="tab" data-page="settings">Trade settings</button>
     <button class="tab" role="tab" data-page="blues">Blues Chaser</button>
+    <button class="tab" role="tab" data-page="aidesk">AI Desk</button>
     <button class="tab" role="tab" data-page="activity">Activity</button>
     <button class="tab" role="tab" data-page="backtest">Backtest</button>
   </nav>
@@ -295,6 +296,21 @@
     <div class="risk-box" style="display:flex;margin-top:1rem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Expect this to lose slowly.</b> Random entries with a tiny target win most trades, but each stop costs as much as many wins, and on average every trade loses about one spread. Our earlier test of this idea on gold with real spreads was negative. Watch it on demo only. It runs only while the bot runs, TRADING_ENABLED=true and the kill switch is off; the dashboard lot cap and max trades per day apply to it. Switching it off closes its trades.</span></div>
   </section>
 
+  </div>
+
+  <div class="page" data-page="aidesk" role="tabpanel">
+  <!-- AI Desk (strategies/ai_desk.py) -->
+  <section class="section glass" id="aidesk">
+    <div class="section-head">
+      <h2 class="section-title">AI Desk <span class="badge badge-yellow" style="margin-left:.5rem">paper test · unproven</span></h2>
+      <div class="controls"><span id="adMode"></span></div>
+    </div>
+    <div class="risk-box" style="display:flex;margin-bottom:1rem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Kill rule:</b> <span id="adRule"></span>. Backtest (reports/ai_desk.md): +0.05R per trade, walk-forward +0.02R, so no proven edge. Mode is set in .env (AI_DESK_MODE=off | paper | demo).</span></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Desk</th><th>Agents</th><th class="num">Trading days</th><th class="num">Closed</th><th class="num">Avg R</th><th class="num">t</th><th>Kill rule</th></tr></thead><tbody id="adDesks"></tbody></table></div>
+    <h3 style="margin:1.25rem 0 .5rem;font-size:1rem">Last vote</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Desk</th><th>Candle (UTC)</th><th>Votes</th><th>Chief</th></tr></thead><tbody id="adLast"></tbody></table></div>
+    <p class="text-3" style="font-size:.8125rem;margin-top:.75rem" id="adNews"></p>
+  </section>
   </div>
 
   <div class="page" data-page="activity" role="tabpanel">
@@ -660,6 +676,34 @@ const _refresh2 = refresh;
 refresh = async function () {
   await _refresh2();
   try { const s = window.__lastStatus; if (s) renderBlues(s); } catch {}
+};
+
+// ---- AI Desk
+function renderDesk(s) {
+  const d = s.ai_desk; if (!d) return;
+  const on = d.mode !== 'off';
+  $('adMode').innerHTML = `<span class="badge ${on ? (d.mode === 'demo' ? 'badge-yellow' : 'badge-green') : 'badge-blue'}">${esc(d.mode)}</span>`;
+  $('adRule').textContent = d.rule;
+  const badge = {collecting: 'badge-blue', pass: 'badge-green', kill: 'badge-red'};
+  const desks = Object.entries(d.desks || {});
+  $('adDesks').innerHTML = desks.map(([name, x]) => { const k = x.kill_rule;
+    return `<tr><td>${esc(name === 'full' ? 'Full pipeline' : 'Core (SCAN + SIZE + RISK)')}</td><td class="mono" style="font-size:.75rem">${esc(x.agents.join(' '))}</td>
+      <td class="num">${esc(k.trading_days)} / ${esc(k.days_needed)}</td><td class="num">${esc(k.trades)}</td>
+      <td class="num ${k.avg_r == null ? '' : cls(k.avg_r)}">${k.avg_r == null ? '–' : signed(k.avg_r, 3)}</td><td class="num">${k.t == null ? '–' : esc(k.t)}</td>
+      <td><span class="badge ${badge[k.status] || 'badge-blue'}">${esc(k.status)}</span> <span class="text-3" style="font-size:.75rem">${esc(k.text)}</span></td></tr>`; }).join('')
+    || '<tr><td colspan="7" class="empty">AI Desk is off</td></tr>';
+  const vb = {APPROVE: 'badge-green', VETO: 'badge-red', ABSTAIN: 'badge-blue'};
+  const last = Object.entries(d.last || {});
+  $('adLast').innerHTML = last.map(([name, x]) => `<tr><td>${esc(name)}</td><td class="mono">${esc(x.candle)}</td>
+      <td>${x.votes.map(v => `<span class="badge ${vb[v.verdict] || ''}" title="${esc(v.reason)}" style="margin:0 .2rem .2rem 0">${esc(v.agent.toUpperCase())}</span>`).join('')}</td>
+      <td><span class="badge ${vb[x.chief] || ''}">${esc(x.chief)}</span> <span class="text-3" style="font-size:.75rem">${esc(x.reason)}</span></td></tr>`).join('')
+    || `<tr><td colspan="4" class="empty">${on ? 'Waiting for the next M5 candle to close' : 'AI Desk is off'}</td></tr>`;
+  $('adNews').textContent = on ? `Headline dataset: ${d.headlines_logged} saved with their 30-minute gold move, ${d.headlines_pending} waiting (state/ai_desk_headlines.jsonl).` : '';
+}
+const _refresh3 = refresh;
+refresh = async function () {
+  await _refresh3();
+  try { const s = window.__lastStatus; if (s) renderDesk(s); } catch {}
 };
 
 // ---- pages (tabs); the page is kept in the address (#strategies) so refresh and back work

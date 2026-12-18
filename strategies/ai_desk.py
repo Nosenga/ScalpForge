@@ -22,6 +22,15 @@ HONEST STATUS (2026-12-18): SCAN + VET + RISK was backtested on gold M5 with ful
 (CRAWLER/SOCIAL) can't be backtested: there is no free archive of timestamped headlines, so its value is only
 measurable forward, from the log.
 
+KILL RULE (written down 2026-12-18, shown on the dashboard): after 60 trading days of paper trading, a desk whose
+average is below +0.10R per trade or whose t-statistic is below 1.5 is switched off for good. No tuning.
+
+Files (all in state/):
+    ai_desk_log.jsonl        one "decision" line per closed M5 candle per desk (every agent's vote + reason), and one
+                             "daily_summary" line per desk per UTC day (trades taken, vetoes per agent, paper avg R)
+    ai_desk_headlines.jsonl  every new headline once, with its keyword score, gold's price when first seen and 30
+                             minutes later (your own news dataset, to test later whether the scores predict anything)
+
 Settings (.env), everything off by default:
     AI_DESK_MODE=off            off | paper (log + pretend trades, no orders) | demo (real orders, DEMO account only)
     AI_DESK_SYMBOL=XAUUSD
@@ -34,6 +43,8 @@ Settings (.env), everything off by default:
     AI_DESK_STOP=mid            mid (middle of the Asian range) | atr (1.5 x ATR)
     AI_DESK_RR=3.0              target = RR x stop
     AI_DESK_FEEDS=...           comma-separated RSS URLs (default: investingLive, ex-ForexLive, and FXStreet)
+    AI_DESK_COMPARE=true        also run a "core" desk (SCAN + SIZE + RISK only, paper) next to the full one, so the
+                                news/VET agents can be judged by comparison
     AI_DESK_LLM=off             off | gemini | groq: optional free LLM scores headlines instead of keywords
     AI_DESK_LLM_KEY=            your free API key (never commit it)
 """
@@ -56,6 +67,9 @@ import pandas as pd
 APPROVE, VETO, ABSTAIN = "APPROVE", "VETO", "ABSTAIN"
 TAG = "SF AIDESK M5"                     # MT5 order comment (the bot's 3-hour M5 time exit applies to it)
 JOB_KEY = "ai_desk:{sym}:M5"
+CORE_AGENTS = ("scan", "size", "risk")   # the "core" comparison desk: no news, no VET
+DESK_KEYS = {"full": "ai_desk:{sym}:M5", "core": "ai_desk_core:{sym}:M5"}
+KILL_DAYS, KILL_MIN_R, KILL_MIN_T = 60, 0.10, 1.5
 ALL_AGENTS = ("scan", "crawler", "social", "vet", "size", "risk")
 DEFAULT_FEEDS = ("https://rss.investinglive.com", "https://www.fxstreet.com/rss/news")
 NY_WINDOW = (3 * 60, 11 * 60)            # trade 03:00-11:00 New York time (London + early New York)
@@ -86,6 +100,7 @@ class DeskConfig:
     paper_max_risk_percent: float = 100.0
     feeds: tuple = DEFAULT_FEEDS
     news_hours: float = 6.0
+    compare: bool = True
     llm: str = "off"
     llm_key: str = field(default="", repr=False)
 
@@ -101,6 +116,7 @@ class DeskConfig:
                    risk_percent=float(g("AI_DESK_RISK_PERCENT", "1.0")),
                    max_risk_percent=float(g("AI_DESK_MAX_RISK_PERCENT", "3.0")),
                    paper_max_risk_percent=float(g("AI_DESK_PAPER_MAX_RISK_PERCENT", "100")), feeds=feeds,
+                   compare=g("AI_DESK_COMPARE", "true").strip().lower() in ("1", "true", "yes", "on"),
                    llm=g("AI_DESK_LLM", "off").strip().lower(), llm_key=g("AI_DESK_LLM_KEY", "").strip())
 
 
@@ -408,23 +424,156 @@ def run_pipeline(m5: pd.DataFrame, ctx: Dict[str, Any], cfg: DeskConfig, setting
     return {"candle": str(m5["time"].iloc[-1]), "results": results, "chief": chief, "order": order}
 
 
-def log_decision(decision: Dict[str, Any], path: str, mode: str, fill: Optional[Dict[str, Any]] = None) -> None:
+def log_decision(decision: Dict[str, Any], path: str, mode: str, fill: Optional[Dict[str, Any]] = None,
+                 desk: str = "full") -> None:
     """Append one JSON line: every agent's verdict + reason, CHIEF's call, and what FILLS did."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    row = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
+    row = {"type": "decision", "desk": desk, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
            "candle": decision["candle"], "agents": [asdict(r) for r in decision["results"]],
            "chief": asdict(decision["chief"]), "order": decision["order"], "fill": fill}
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, default=str) + "\n")
 
 
-def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None) -> Dict[str, Any]:
+def _append(path: str, row: Dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, default=str) + "\n")
+
+
+# ------------------------------------------------------------------ daily summary
+class DailyTally:
+    """Counts one desk's day; summary() gives the "daily_summary" log line."""
+
+    def __init__(self, desk: str, agents: tuple):
+        self.desk, self.agents = desk, tuple(agents)
+        self.date: Optional[str] = None
+        self.reset(None)
+
+    def reset(self, date: Optional[str]) -> None:
+        self.date, self.candles, self.setups, self.taken = date, 0, 0, 0
+        self.vetoes: Dict[str, int] = {}
+        self.errors: Dict[str, int] = {}
+
+    def add(self, decision: Dict[str, Any], taken: bool) -> None:
+        self.candles += 1
+        self.setups += decision["results"][0].verdict == APPROVE
+        self.taken += bool(taken)
+        for r in decision["results"]:
+            if r.verdict == VETO:
+                self.vetoes[r.agent.upper()] = self.vetoes.get(r.agent.upper(), 0) + 1
+            if r.reason.startswith("agent error"):
+                self.errors[r.agent.upper()] = self.errors.get(r.agent.upper(), 0) + 1
+
+    def summary(self, closed_r: List[float]) -> Dict[str, Any]:
+        return {"type": "daily_summary", "date": self.date, "desk": self.desk, "candles": self.candles,
+                "setups": self.setups, "trades_taken": self.taken, "vetoes": self.vetoes, "agent_errors": self.errors,
+                "paper_closed": len(closed_r), "avg_R": round(float(np.mean(closed_r)), 3) if closed_r else None,
+                "agents_on": [a.upper() for a in self.agents] + ["FILLS", "CHIEF"]}
+
+
+def paper_results(events_path: str, key: str) -> List[Dict[str, Any]]:
+    """Closed paper trades of one desk from the bot's activity log: [{"time", "r"}]."""
+    out = []
+    if not os.path.exists(events_path):
+        return out
+    with open(events_path, encoding="utf-8") as f:
+        for line in f:
+            if key not in line or '"paper_exit"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("kind") == "paper_exit" and e.get("job") == key and e.get("r") is not None:
+                out.append({"time": e["time"], "r": float(e["r"])})
+    return out
+
+
+# ------------------------------------------------------------------ kill rule
+def kill_rule(results: List[Dict[str, Any]], started: Optional[str], today: Optional[datetime] = None,
+              days: int = KILL_DAYS, min_r: float = KILL_MIN_R, min_t: float = KILL_MIN_T) -> Dict[str, Any]:
+    """The written-down stop rule: after `days` trading days (Mon-Fri) of paper trading, avg R < min_r or
+    t < min_t means switch it off for good. Before that: "collecting"."""
+    today = today or datetime.now(timezone.utc)
+    done = int(np.busday_count(str(started)[:10], (today + timedelta(days=1)).date().isoformat())) if started else 0
+    rs = np.array([x["r"] for x in results], float)
+    n = len(rs)
+    avg = float(rs.mean()) if n else None
+    t = float(rs.mean() / (rs.std(ddof=1) / np.sqrt(n))) if n > 2 and rs.std(ddof=1) > 0 else None
+    out = {"trading_days": done, "days_needed": days, "trades": n, "avg_r": None if avg is None else round(avg, 3),
+           "t": None if t is None else round(t, 2), "started": started,
+           "rule": f"After {days} trading days: below {min_r:+.2f}R per trade or t below {min_t} = switch off for good, no tuning"}
+    if done < days:
+        out.update(status="collecting", text=f"Day {done} of {days}: keep running, don't judge yet")
+    elif avg is not None and avg >= min_r and t is not None and t >= min_t:
+        out.update(status="pass", text=f"Passed: {avg:+.3f}R, t {t:.2f} over {n} trades (still paper; next step is a decision, not tuning)")
+    else:
+        out.update(status="kill", text=f"KILL: {'no trades' if avg is None else f'{avg:+.3f}R, t {t if t is not None else 0:.2f}'} "
+                                       f"after {done} trading days. Switch AI_DESK_MODE=off.")
+    return out
+
+
+# ------------------------------------------------------------------ headline dataset
+class HeadlineRecorder:
+    """Builds your own news dataset: each new headline is written once to ai_desk_headlines.jsonl with its keyword
+    score, gold's price when first seen and 30 minutes later. Pending ones survive a restart (a small json file)."""
+
+    def __init__(self, path: str, minutes: int = 30):
+        self.path, self.minutes = path, minutes
+        self.pending_path = path.replace(".jsonl", "_pending.json")
+        self.pending: List[Dict[str, Any]] = []
+        self.seen: set = set()
+        try:
+            with open(self.pending_path, encoding="utf-8") as f:
+                self.pending = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        self.seen.add(json.loads(line)["title"])
+                    except (ValueError, KeyError):
+                        continue
+        self.seen.update(p["title"] for p in self.pending)
+
+    def add(self, headlines: List[Dict[str, Any]], now: datetime, price: float) -> int:
+        new = 0
+        for h in headlines:
+            if h["title"] in self.seen:
+                continue
+            self.seen.add(h["title"])
+            ks = keyword_sentiment([h["title"]])
+            self.pending.append({"title": h["title"], "published": h.get("time"), "source": h.get("source"),
+                                 "relevant": bool(RELEVANT.search(h["title"])),
+                                 "keyword_score": ks["score"] if ks else None,
+                                 "seen": now.isoformat(timespec="seconds"), "price": price})
+            new += 1
+        return new
+
+    def resolve(self, now: datetime, price: float, atr_value: Optional[float] = None) -> int:
+        """Write every pending headline whose 30 minutes are up, with the price now and the move."""
+        due = [p for p in self.pending if datetime.fromisoformat(p["seen"]) + timedelta(minutes=self.minutes) <= now]
+        for p in due:
+            move = price - p["price"]
+            _append(self.path, {**p, "price_30m": price, "checked": now.isoformat(timespec="seconds"),
+                                "move": round(move, 3), "move_atr": round(move / atr_value, 3) if atr_value else None})
+        self.pending = [p for p in self.pending if p not in due]
+        os.makedirs(os.path.dirname(self.pending_path) or ".", exist_ok=True)
+        with open(self.pending_path, "w", encoding="utf-8") as f:
+            json.dump(self.pending, f)
+        return len(due)
+
+
+def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None, key: Optional[str] = None
+                ) -> Dict[str, Any]:
     """FILLS: paper -> a pretend trade in the bot's paper book (no order); demo -> mt5_link.place_order with the
     stop and target as price distances from the live fill (risk_guard runs again inside, DEMO only)."""
     if mode == "paper":
         if bot is None:
             return {"success": False, "reason": "paper mode needs the bot"}
-        job = {"key": JOB_KEY.format(sym=order["symbol"]), "strategy": "ai_desk", "symbol": order["symbol"], "tf": "M5"}
+        job = {"key": key or JOB_KEY.format(sym=order["symbol"]), "strategy": "ai_desk", "symbol": order["symbol"], "tf": "M5"}
         from scalpforge import mt5_link
         bot._paper_open(job, order["action"], order["sl_distance"], order["tp_distance"],
                         mt5_link.symbol_meta(order["symbol"], settings))
@@ -438,44 +587,119 @@ def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None
 
 
 class AIDeskRunner:
-    """Called from the bot loop every poll; runs the pipeline once per newly closed M5 candle."""
+    """Called from the bot loop every poll; runs the desks once per newly closed M5 candle.
 
-    def __init__(self, bot, cfg: Optional[DeskConfig] = None, log_path: Optional[str] = None):
+    Desks: "full" (AI_DESK_AGENTS) and, with AI_DESK_COMPARE=true, "core" (SCAN + SIZE + RISK, always paper).
+    Only the full desk can send real orders, and only in demo mode."""
+
+    def __init__(self, bot, cfg: Optional[DeskConfig] = None, state_dir: Optional[str] = None):
         from scalpforge.config import STATE_DIR
         self.bot = bot
         self.cfg = cfg or DeskConfig.from_env()
-        self.log_path = log_path or os.path.join(STATE_DIR, "ai_desk_log.jsonl")
+        self.state_dir = state_dir or STATE_DIR
+        self.log_path = os.path.join(self.state_dir, "ai_desk_log.jsonl")
+        self.events_path = os.path.join(self.state_dir, "events.jsonl")
+        self.desks = {"full": tuple(self.cfg.agents)}
+        if self.cfg.compare:
+            self.desks["core"] = CORE_AGENTS
+        self.tally = {d: DailyTally(d, a) for d, a in self.desks.items()}
+        self.headlines = HeadlineRecorder(os.path.join(self.state_dir, "ai_desk_headlines.jsonl")) if self.enabled else None
         self.last_candle = None
-        self.last = None
+        self.last: Dict[str, Dict[str, Any]] = {}
+        self._status_cache = (None, None)
 
     @property
     def enabled(self) -> bool:
         return self.cfg.mode in ("paper", "demo")
+
+    def key(self, desk: str) -> str:
+        return DESK_KEYS[desk].format(sym=self.cfg.symbol)
+
+    def started(self) -> Optional[str]:
+        """Date of the first logged decision = when paper trading began."""
+        try:
+            with open(self.log_path, encoding="utf-8") as f:
+                return json.loads(f.readline())["time"][:10]
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def _roll_day(self, today: str) -> None:
+        for desk, t in self.tally.items():
+            if t.date and t.date != today:
+                closed = [x["r"] for x in paper_results(self.events_path, self.key(desk)) if x["time"][:10] == t.date]
+                _append(self.log_path, t.summary(closed))
+            if t.date != today:
+                t.reset(today)
 
     def tick(self) -> Optional[Dict[str, Any]]:
         if not self.enabled:
             return None
         from scalpforge import mt5_link
         s = self.bot.settings
-        m5 = mt5_link.rates(self.cfg.symbol, "M5", 400, s).iloc[:-1]       # drop the forming candle
+        m5 = mt5_link.rates(self.cfg.symbol, "M5", 400, s).iloc[:-1].reset_index(drop=True)   # drop the forming candle
         if len(m5) == 0 or m5["time"].iloc[-1] == self.last_candle:
             return None
         self.last_candle = m5["time"].iloc[-1]
+        now = datetime.now(timezone.utc)
+        self._roll_day(now.date().isoformat())
+        price = float(m5["close"].iloc[-1])
+        news = None
+        try:                                            # one fetch per candle, shared by both desks and the dataset
+            news = fetch_headlines(self.cfg.feeds, self.cfg.news_hours, now)
+            self.headlines.resolve(now, price, float(atr(m5).iloc[-1]))
+            self.headlines.add(news, now, price)
+        except Exception as e:  # noqa: BLE001  (news problems never stop the desk; CRAWLER then abstains)
+            self.bot.log("warn", f"AI Desk headlines: {e}")
         acc = mt5_link.account()
-        key = JOB_KEY.format(sym=self.cfg.symbol)
-        paper_open = [{"symbol": self.cfg.symbol, "comment": TAG}] if key in (self.bot.__dict__.get("paper") or {}) else []
-        ctx = {"symbol": self.cfg.symbol, "account": acc, "meta": mt5_link.symbol_meta(self.cfg.symbol, s),
-               "tick": mt5_link.tick(self.cfg.symbol, s), "positions": mt5_link.positions(s),
-               "paper_positions": paper_open, "day_start_balance": mt5_link.day_start_balance(acc, s),
-               "losses_today": mt5_link.losing_trades_today(s)}
-        decision = run_pipeline(m5.reset_index(drop=True), ctx, self.cfg, s)
-        fill = fills_agent(decision["order"], self.cfg.mode, s, self.bot) if decision["order"] else None
-        log_decision(decision, self.log_path, self.cfg.mode, fill)
-        self.last = decision
-        if decision["order"]:
-            self.bot.log("ai_desk", f"AI Desk {decision['chief'].reason}: {decision['order']['action']} "
-                                    f"{self.cfg.symbol} ({self.cfg.mode}) -> {fill}", job=key)
-        return decision
+        paper = self.bot.__dict__.get("paper") or {}
+        base = {"symbol": self.cfg.symbol, "account": acc, "meta": mt5_link.symbol_meta(self.cfg.symbol, s),
+                "tick": mt5_link.tick(self.cfg.symbol, s), "positions": mt5_link.positions(s),
+                "day_start_balance": mt5_link.day_start_balance(acc, s),
+                "losses_today": mt5_link.losing_trades_today(s)}
+        for desk, agents in self.desks.items():
+            key = self.key(desk)
+            mode = self.cfg.mode if desk == "full" else "paper"
+            ctx = {**base, "paper_positions": [{"symbol": self.cfg.symbol, "comment": TAG}] if key in paper else []}
+            if mode == "paper":
+                ctx["positions"] = []                   # paper desks only compete with their own paper trade
+            cfg = replace(self.cfg, agents=agents, mode=mode)
+            decision = run_pipeline(m5, ctx, cfg, s, headlines=news if news is not None else [])
+            fill = fills_agent(decision["order"], mode, s, self.bot, key=key) if decision["order"] else None
+            log_decision(decision, self.log_path, mode, fill, desk=desk)
+            self.tally[desk].add(decision, bool(fill and fill.get("success")))
+            self.last[desk] = decision
+            if decision["order"]:
+                self.bot.log("ai_desk", f"AI Desk ({desk}) {decision['chief'].reason}: {decision['order']['action']} "
+                                        f"{self.cfg.symbol} ({mode}) -> {fill}", job=key)
+        return self.last
+
+    def status(self) -> Dict[str, Any]:
+        """For the dashboard: mode, each desk's kill-rule progress, last votes, headlines collected (cached 60 s)."""
+        t, cached = self._status_cache
+        now = datetime.now(timezone.utc)
+        if cached is not None and t and (now - t).total_seconds() < 60:
+            return {**cached, "last": self._last_votes()}
+        started = self.started()
+        desks = {}
+        for desk, agents in self.desks.items():
+            desks[desk] = {"key": self.key(desk), "agents": [a.upper() for a in agents],
+                           "kill_rule": kill_rule(paper_results(self.events_path, self.key(desk)), started, now)}
+        n_head = 0
+        hp = os.path.join(self.state_dir, "ai_desk_headlines.jsonl")
+        if os.path.exists(hp):
+            with open(hp, encoding="utf-8") as f:
+                n_head = sum(1 for _ in f)
+        out = {"mode": self.cfg.mode, "symbol": self.cfg.symbol, "desks": desks, "headlines_logged": n_head,
+               "headlines_pending": len(self.headlines.pending) if self.headlines else 0,
+               "rule": f"After {KILL_DAYS} trading days: below {KILL_MIN_R:+.2f}R per trade or t below {KILL_MIN_T} "
+                       "= switch off for good, no tuning"}
+        self._status_cache = (now, out)
+        return {**out, "last": self._last_votes()}
+
+    def _last_votes(self) -> Dict[str, Any]:
+        return {d: {"candle": x["candle"], "chief": x["chief"].verdict, "reason": x["chief"].reason,
+                    "votes": [{"agent": r.agent, "verdict": r.verdict, "reason": r.reason} for r in x["results"]]}
+                for d, x in self.last.items()}
 
 
 # ------------------------------------------------------------------ manual test

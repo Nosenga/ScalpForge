@@ -199,3 +199,103 @@ def test_size_limit_is_strict_in_demo_and_loose_in_paper():
     demo = ad.run_pipeline(df, small, ad.DeskConfig(mode="demo"), SET, headlines=[])
     size = lambda d: next(r for r in d["results"] if r.agent == "size")  # noqa: E731
     assert size(paper).verdict == ad.APPROVE and size(demo).verdict == ad.VETO
+
+
+# ---------------------------------------------------------------- follow-ups: kill rule, tally, headlines, runner
+def test_kill_rule_collecting_pass_kill():
+    now = datetime(2027, 3, 20, tzinfo=timezone.utc)
+    early = ad.kill_rule([{"r": 1.0}] * 5, "2027-03-01", now)
+    assert early["status"] == "collecting" and early["trading_days"] == 15
+    good = [{"r": x} for x in [0.6, -0.2, 0.5, 0.1, 0.4] * 20]                # +0.28R, high t
+    assert ad.kill_rule(good, "2026-12-21", now)["status"] == "pass"
+    flat = [{"r": x} for x in [1.0, -1.0] * 40]
+    k = ad.kill_rule(flat, "2026-12-21", now)
+    assert k["status"] == "kill" and "AI_DESK_MODE=off" in k["text"]
+    assert ad.kill_rule([], None, now)["status"] == "collecting"
+
+
+def test_daily_tally_counts_vetoes_and_errors():
+    t = ad.DailyTally("full", ad.ALL_AGENTS)
+    t.reset("2026-12-21")
+    R = ad.AgentResult
+    t.add({"results": [R("scan", ad.APPROVE, ""), R("vet", ad.VETO, "x"), R("crawler", ad.ABSTAIN, "agent error: boom")]}, False)
+    t.add({"results": [R("scan", ad.ABSTAIN, "")]}, False)
+    t.add({"results": [R("scan", ad.APPROVE, ""), R("vet", ad.APPROVE, "")]}, True)
+    row = t.summary([0.5, -1.0])
+    assert row["type"] == "daily_summary" and row["candles"] == 3 and row["setups"] == 2 and row["trades_taken"] == 1
+    assert row["vetoes"] == {"VET": 1} and row["agent_errors"] == {"CRAWLER": 1} and row["avg_R"] == -0.25
+    assert "CHIEF" in row["agents_on"]
+
+
+def test_paper_results_reads_only_its_desk(tmp_path):
+    p = tmp_path / "events.jsonl"
+    rows = [{"kind": "paper_exit", "job": "ai_desk:XAUUSD:M5", "r": 3.0, "time": "2026-12-21T10:00:00"},
+            {"kind": "paper_exit", "job": "ai_desk_core:XAUUSD:M5", "r": -1.0, "time": "2026-12-21T10:00:00"},
+            {"kind": "paper", "job": "ai_desk:XAUUSD:M5", "time": "2026-12-21T09:00:00"}]
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    assert [x["r"] for x in ad.paper_results(str(p), "ai_desk:XAUUSD:M5")] == [3.0]
+
+
+def test_headline_recorder_writes_once_after_30_minutes_and_survives_restart(tmp_path):
+    path = str(tmp_path / "h.jsonl")
+    t0 = datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)
+    rec = ad.HeadlineRecorder(path)
+    assert rec.add([{"title": "Gold rallies on safe haven bid", "time": "x"}, {"title": "Gold rallies on safe haven bid"}], t0, 2000.0) == 1
+    assert rec.resolve(t0 + pd.Timedelta(minutes=10), 2001.0) == 0
+    rec2 = ad.HeadlineRecorder(path)                                           # restart: pending is kept
+    assert len(rec2.pending) == 1 and rec2.add([{"title": "Gold rallies on safe haven bid"}], t0, 1.0) == 0
+    assert rec2.resolve(t0 + pd.Timedelta(minutes=31), 2003.5, atr_value=1.75) == 1
+    row = json.loads(open(path).read().splitlines()[0])
+    assert row["move"] == 3.5 and row["move_atr"] == 2.0 and row["keyword_score"] == 1.0 and row["relevant"]
+    assert ad.HeadlineRecorder(path).add([{"title": "Gold rallies on safe haven bid"}], t0, 1.0) == 0   # dedupe from file
+
+
+class FakeBot:
+    def __init__(self):
+        self.settings, self.logs, self.paper = SET, [], {}
+
+    def log(self, kind, msg, **kw):
+        self.logs.append((kind, msg))
+
+    def _paper_open(self, job, action, sl, tp, meta):
+        self.paper[job["key"]] = {"action": action}
+
+
+def test_runner_runs_full_and_core_desks_logs_and_rolls_day(tmp_path, monkeypatch):
+    from scalpforge import mt5_link
+    df = candles(last=2000.95)
+    df["close"] = df["close"] + np.linspace(0, 0.5, len(df))
+    df.loc[df.index[-1], "close"] = 2000.95
+    forming = pd.concat([df, df.tail(1).assign(time=df["time"].iloc[-1] + pd.Timedelta(minutes=5))], ignore_index=True)
+    monkeypatch.setattr(mt5_link, "rates", lambda *a, **k: forming)
+    monkeypatch.setattr(mt5_link, "account", lambda: {"trade_mode": "DEMO", "balance": 1000, "equity": 1000})
+    monkeypatch.setattr(mt5_link, "symbol_meta", lambda *a: META)
+    monkeypatch.setattr(mt5_link, "tick", lambda *a: {"bid": 2000.95, "ask": 2001.29})
+    monkeypatch.setattr(mt5_link, "positions", lambda *a: [])
+    monkeypatch.setattr(mt5_link, "day_start_balance", lambda *a: 1000)
+    monkeypatch.setattr(mt5_link, "losing_trades_today", lambda *a: 0)
+    monkeypatch.setattr(ad, "fetch_headlines", lambda *a, **k: [{"title": "Gold jumps as dollar falls"}])
+    bot = FakeBot()
+    r = ad.AIDeskRunner(bot, ad.DeskConfig(mode="paper"), state_dir=str(tmp_path))
+    out = r.tick()
+    assert set(out) == {"full", "core"} and r.tick() is None                  # once per candle
+    rows = [json.loads(x) for x in open(tmp_path / "ai_desk_log.jsonl").read().splitlines()]
+    assert {x["desk"] for x in rows} == {"full", "core"} and all(x["type"] == "decision" for x in rows)
+    core = next(x for x in rows if x["desk"] == "core")
+    assert {a["agent"] for a in core["agents"]} >= {"vet"} and \
+        next(a for a in core["agents"] if a["agent"] == "vet")["reason"] == "switched off"
+    if out["core"]["order"]:
+        assert "ai_desk_core:XAUUSD:M5" in bot.paper
+    r.tally["full"].date = "2026-12-20"                                        # pretend yesterday
+    r.tally["core"].date = "2026-12-20"
+    r._roll_day("2026-12-21")
+    rows = [json.loads(x) for x in open(tmp_path / "ai_desk_log.jsonl").read().splitlines()]
+    assert [x["desk"] for x in rows if x["type"] == "daily_summary"] == ["full", "core"]
+    st = r.status()
+    assert st["desks"]["full"]["kill_rule"]["status"] == "collecting" and "full" in st["last"]
+    assert len(r.headlines.pending) == 1
+
+
+def test_runner_off_does_nothing(tmp_path):
+    r = ad.AIDeskRunner(FakeBot(), ad.DeskConfig(mode="off"), state_dir=str(tmp_path))
+    assert r.tick() is None and r.headlines is None and r.status()["mode"] == "off"

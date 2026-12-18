@@ -7,6 +7,11 @@ so they survive restarts.
     max_open          most ScalpForge trades open at once
     max_trades_day    most new trades per UTC day
     tp_pips           take profit in pips; 0 = use the strategy's tested exit
+    risk_pct          % of equity to lose if the stop is hit; the lot is worked out per
+                      trade from the stop distance and the symbol's tick value (so gold,
+                      silver and NAS100 risk the same money). 0 = use the fixed lot.
+                      Still capped by the lot cap; a trade whose minimum lot would risk
+                      more than this is skipped, never rounded up.
 
 The dashboard can only move these INSIDE the hard limits from .env, which it
 cannot change: lot_cap <= MAX_LOT, max_open <= MAX_POSITIONS. Demo-only, the
@@ -26,6 +31,7 @@ PATH = os.path.join(STATE_DIR, "controls.json")
 ABSOLUTE_MAX_LOT = 1.0
 MAX_TRADES_DAY = 100
 MAX_TP_PIPS = 5000
+MAX_RISK_PCT = 5.0
 _lock = threading.Lock()
 
 
@@ -36,6 +42,7 @@ class Controls:
     max_open: int = 2
     max_trades_day: int = 10
     tp_pips: float = 0.0
+    risk_pct: float = 0.0
 
 
 def hard_limits(s: Settings) -> dict:
@@ -63,6 +70,7 @@ def validate(data: dict, s: Settings) -> Controls:
     max_open = num("max_open", int)
     trades = num("max_trades_day", int)
     tp = round(num("tp_pips", float), 1)
+    risk = round(float(data.get("risk_pct") or 0), 2) if "risk_pct" in data else 0.0
     if not 0.01 <= lot_cap <= h["max_lot"]:
         raise ValueError(f"Lot cap must be between 0.01 and {h['max_lot']} (MAX_LOT in .env)")
     if not 0.01 <= lot <= lot_cap:
@@ -73,7 +81,9 @@ def validate(data: dict, s: Settings) -> Controls:
         raise ValueError(f"Trades per day must be between 1 and {MAX_TRADES_DAY}")
     if not (tp == 0 or 1 <= tp <= MAX_TP_PIPS):
         raise ValueError(f"Take profit must be 0 (strategy exit) or 1 to {MAX_TP_PIPS} pips")
-    return Controls(lot=lot, lot_cap=lot_cap, max_open=max_open, max_trades_day=trades, tp_pips=tp)
+    if not (risk == risk and 0 <= risk <= MAX_RISK_PCT):
+        raise ValueError(f"Risk per trade must be 0 (fixed lot) to {MAX_RISK_PCT}%")
+    return Controls(lot=lot, lot_cap=lot_cap, max_open=max_open, max_trades_day=trades, tp_pips=tp, risk_pct=risk)
 
 
 def load(s: Settings) -> Controls:
@@ -92,6 +102,10 @@ def load(s: Settings) -> Controls:
     c.max_open = min(max(int(c.max_open), 1), h["max_open"])
     c.max_trades_day = min(max(int(c.max_trades_day), 1), MAX_TRADES_DAY)
     c.tp_pips = c.tp_pips if 0 <= c.tp_pips <= MAX_TP_PIPS else 0.0
+    try:
+        c.risk_pct = float(c.risk_pct) if 0 <= float(c.risk_pct) <= MAX_RISK_PCT else 0.0
+    except (TypeError, ValueError):
+        c.risk_pct = 0.0
     return c
 
 
@@ -102,6 +116,25 @@ def save(c: Controls) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(asdict(c), f, indent=2)
         os.replace(tmp, PATH)
+
+
+def risk_lot(equity: float, risk_pct: float, sl_dist: float, meta: dict, lot_cap: float):
+    """Lot that loses about risk_pct of equity at the stop, rounded DOWN to the volume step.
+
+    Returns (lot, money_at_risk) or (None, money_at_minimum_lot) when even the minimum lot risks more.
+    """
+    per_price = meta["tick_value"] / meta["tick_size"] if meta.get("tick_size") else 0.0
+    loss_per_lot = sl_dist * per_price
+    if loss_per_lot <= 0 or equity <= 0:
+        return None, 0.0
+    step = meta.get("volume_step") or 0.01
+    vmin = meta.get("volume_min") or step
+    lots = equity * risk_pct / 100 / loss_per_lot
+    lots = min(lots, lot_cap)
+    lots = int(lots / step + 1e-9) * step
+    if lots < vmin - 1e-9:
+        return None, round(vmin * loss_per_lot, 2)
+    return round(lots, 2), round(lots * loss_per_lot, 2)
 
 
 def pip_size(symbol: str, point: float) -> float:

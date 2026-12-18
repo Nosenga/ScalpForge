@@ -16,6 +16,16 @@ MT5 candles are BID prices, with each candle's spread in points. So:
 - Spread filter: skip a signal when the signal candle's spread is more than
   max_spread_frac of the stop distance (what the live risk guard also checks).
 
+Costs added 2026-12-18 (all default to off, so old calls behave the same):
+- spread_factor: MT5 stores the LOWEST spread of each candle; fills pay about
+  this many times more (measured per symbol by scalpforge.costs).
+- slip: price distance charged against the trade on every MARKET fill (entry,
+  stop-out, time exit). Take-profits are limit orders: no slippage.
+- swap_long / swap_short + roll: price distance per rollover held (negative =
+  cost) times roll[k], the number of swap days charged at the start of candle k.
+- first_signal: ignore signals before this index (keeps the warm-up candles of
+  a held-out slice, which belong to the tuning period, out of the result).
+
 Results are in R: profit divided by the money risked (entry to stop).
 """
 
@@ -37,13 +47,15 @@ class Trade:
 
 def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
         max_spread_frac: float = 1.0, spread_mult: float = 1.0, commission_r: float = 0.0,
-        allow_overlap: bool = False):
+        allow_overlap: bool = False, spread_factor: float = 1.0, slip: float = 0.0,
+        swap_long: float = 0.0, swap_short: float = 0.0, roll=None, first_signal: int = 0):
     o = df["open"].to_numpy(float)
     h = df["high"].to_numpy(float)
     l = df["low"].to_numpy(float)
     c = df["close"].to_numpy(float)
-    raw_spr = df["spread"].to_numpy(float) * point
+    raw_spr = df["spread"].to_numpy(float) * point * spread_factor     # what you would really be quoted
     spr = raw_spr * spread_mult
+    roll_c = np.concatenate([[0.0], np.cumsum(roll)]) if roll is not None else None
     s = sig["signal"].to_numpy()
     sl_d = sig["sl"].to_numpy(float)
     tp_d = sig["tp"].to_numpy(float)
@@ -53,7 +65,7 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
     idx = np.flatnonzero(s != 0)
     busy_until = -1
     for i in idx:
-        if (i <= busy_until and not allow_overlap) or i + 1 >= n:
+        if (i <= busy_until and not allow_overlap) or i + 1 >= n or i < first_signal:
             continue
         sd, td = sl_d[i], tp_d[i]
         if not (sd > 0) or not np.isfinite(td) or td <= 0:
@@ -65,12 +77,12 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
         e = i + 1
         end = min(n, e + max_hold)
         if side == 1:
-            entry = o[e] + spr[e]
+            entry = o[e] + spr[e] + slip
             stop, target = entry - sd, entry + td
             hit_sl = l[e:end] <= stop
             hit_tp = h[e:end] >= target
         else:
-            entry = o[e]
+            entry = o[e] - slip
             stop, target = entry + sd, entry - td
             ask_h = h[e:end] + spr[e:end]
             ask_l = l[e:end] + spr[e:end]
@@ -83,17 +95,20 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
             if hit_sl[k]:
                 # gap through the stop: fill at the open (worse), else at the stop
                 if side == 1:
-                    px = min(stop, o[j]) if k > 0 else stop
+                    px = (min(stop, o[j]) if k > 0 else stop) - slip
                 else:
-                    px = max(stop, o[j] + spr[j]) if k > 0 else stop
+                    px = (max(stop, o[j] + spr[j]) if k > 0 else stop) + slip
                 reason = "sl"
             else:
                 px, reason = target, "tp"
         else:
             j = end - 1
-            px = c[j] if side == 1 else c[j] + spr[j]
+            px = c[j] - slip if side == 1 else c[j] + spr[j] + slip
             reason = "time"
         pnl = (px - entry) * side
+        if roll_c is not None:                        # rollovers between entry (candle e) and exit (candle j)
+            days = roll_c[j + 1] - roll_c[e + 1]
+            pnl += days * (swap_long if side == 1 else swap_short)
         trades.append(Trade(i + 1, j, side, pnl / sd - commission_r, reason, int(i)))
         busy_until = j
     return trades

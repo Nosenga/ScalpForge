@@ -1,0 +1,237 @@
+{
+  "measured_utc": "2026-12-18T13:51+00:00",
+  "commission": 0.0,
+  "slip_seconds": 5,
+  "symbols": {
+    "EURUSD": {
+      "broker": "EURUSD",
+      "point": 1e-05,
+      "swap_3day": 3,
+      "spread_factor": 1.029,
+      "slip": 1.4999999999876223e-05,
+      "candles_checked": 4904,
+      "swap_long": -8.1e-05,
+      "swap_short": 0.0
+    },
+    "GBPUSD": {
+      "broker": "GBPUSD",
+      "point": 1e-05,
+      "swap_3day": 3,
+      "spread_factor": 1.148,
+      "slip": 1.5000000000098268e-05,
+      "candles_checked": 5201,
+      "swap_long": -4e-05,
+      "swap_short": -2.9e-05
+    },
+    "USDJPY": {
+      "broker": "USDJPY",
+      "point": 0.001,
+      "swap_3day": 3,
+      "spread_factor": 1.116,
+      "slip": 0.0014999999999929514,
+      "candles_checked": 5127,
+      "swap_long": 0.0,
+      "swap_short": -0.0232
+    },
+    "XAUUSD": {
+      "broker": "XAUUSD",
+      "point": 0.01,
+      "swap_3day": 3,
+      "spread_factor": 1.02,
+      "slip": 0.26999999999952706,
+      "candles_checked": 5398,
+      "swap_long": -0.7286,
+      "swap_short": 0.0
+    },
+    "BTCUSD": {
+      "broker": "#BTCUSD",
+      "point": 0.001,
+      "swap_3day": 7,
+      "spread_factor": 1.013,
+      "slip": 7.699000000000524,
+      "candles_checked": 5559,
+      "swap_long": -9.771233555555556,
+      "swap_short": -4.885616777777778
+    },
+    "USA100": {
+      "broker": "USA100",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.16,
+      "slip": 1.8499999999985448,
+      "candles_checked": 5394,
+      "swap_long": -5.64,
+      "swap_short": 0.0
+    },
+    "USA30": {
+      "broker": "USA30",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.132,
+      "slip": 2.0,
+      "candles_checked": 5374,
+      "swap_long": -10.79,
+      "swap_short": 0.0
+    },
+    "USA500": {
+      "broker": "USA500",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.314,
+      "slip": 0.3000000000001819,
+      "candles_checked": 5365,
+      "swap_long": -1.54,
+      "swap_short": 0.0
+    },
+    "GER40": {
+      "broker": "GER40",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.126,
+      "slip": 1.0,
+      "candles_checked": 4189,
+      "swap_long": -4.16,
+      "swap_short": 0.0
+    },
+    "HK50": {
+      "broker": "HK50",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.006,
+      "slip": 1.0,
+      "candles_checked": 3578,
+      "swap_long": -3.92,
+      "swap_short": 0.0
+    },
+    "UK100": {
+      "broker": "UK100",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.018,
+      "slip": 0.4000000000014552,
+      "candles_checked": 4996,
+      "swap_long": -2.38,
+      "swap_short": 0.0
+    },
+    "JPN225": {
+      "broker": "JPN225",
+      "point": 0.1,
+      "swap_3day": 5,
+      "spread_factor": 1.37,
+      "slip": 5.0,
+      "candles_checked": 5265,
+      "swap_long": -6.93,
+      "swap_short": -1.65
+    },
+    "AUS200": {
+      "broker": "AUS200",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.007,
+      "slip": 0.5,
+      "candles_checked": 3046,
+      "swap_long": -2.25,
+      "swap_short": 0.0
+    },
+    "US100.F": {
+      "broker": "US100.F",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.008,
+      "slip": 1.8349999999991269,
+      "candles_checked": 5392,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "US30.F": {
+      "broker": "US30.F",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.0,
+      "slip": 1.9700000000011642,
+      "candles_checked": 5390,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "US500.F": {
+      "broker": "US500.F",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.0,
+      "slip": 0.3000000000010914,
+      "candles_checked": 5390,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "GER40.F": {
+      "broker": "GER40.F",
+      "point": 0.01,
+      "swap_3day": 5,
+      "spread_factor": 1.025,
+      "slip": 1.0499999999992724,
+      "candles_checked": 4490,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "USOIL": {
+      "broker": "USOIL",
+      "point": 0.01,
+      "swap_3day": 3,
+      "spread_factor": 1.039,
+      "slip": 0.005000000000009663,
+      "candles_checked": 4895,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "UKOIL": {
+      "broker": "UKOIL",
+      "point": 0.01,
+      "swap_3day": 3,
+      "spread_factor": 1.067,
+      "slip": 0.005000000000009663,
+      "candles_checked": 4674,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "USOIL.S": {
+      "broker": "USOIL.S",
+      "point": 0.01,
+      "swap_3day": 3,
+      "spread_factor": 1.002,
+      "slip": 0.009999999999990905,
+      "candles_checked": 4482,
+      "swap_long": 0.0,
+      "swap_short": -0.16
+    },
+    "XAGUSD": {
+      "broker": "XAGUSD",
+      "point": 0.001,
+      "swap_3day": 3,
+      "spread_factor": 1.188,
+      "slip": 0.006000000000000227,
+      "candles_checked": 5397,
+      "swap_long": -0.019899999999999998,
+      "swap_short": 0.0
+    },
+    "COPPER": {
+      "broker": "Copper",
+      "point": 0.0001,
+      "swap_3day": 3,
+      "spread_factor": 1.051,
+      "slip": 0.0005000000000006111,
+      "candles_checked": 4425,
+      "swap_long": 0.0,
+      "swap_short": 0.0
+    },
+    "PLATINUM": {
+      "broker": "Platinum",
+      "point": 0.01,
+      "swap_3day": 3,
+      "spread_factor": 1.023,
+      "slip": 0.0500000000001819,
+      "candles_checked": 4662,
+      "swap_long": -0.03,
+      "swap_short": -0.01
+    }
+  }
+}

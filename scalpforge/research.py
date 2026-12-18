@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from . import backtest as bt
+from . import costs as costs_mod
 from . import mt5_link
 from .config import REPORTS_DIR, STATE_DIR, Settings
 from .strategies import STRATEGIES, signals
@@ -82,10 +83,30 @@ def load(symbol: str, tf: str, s: Settings, refresh: bool) -> tuple:
     return df, point
 
 
-def evaluate(df, point, strategy, v, tf, spread_mult=1.0):
+WARMUP = 250            # candles of indicator history in front of every held-out slice
+
+
+def cost_kwargs(df, symbol: str, cost_model: dict) -> dict:
+    """Backtest cost arguments for one symbol: real spread factor, slippage, swap per rollover."""
+    c = cost_model.get(symbol)
+    if not c:
+        return {}
+    if "roll" not in df:
+        df["roll"] = costs_mod.rollovers(df["time"], c.get("swap_3day", 3))
+    return {"spread_factor": c["spread_factor"], "slip": c["slip"], "swap_long": c["swap_long"],
+            "swap_short": c["swap_short"], "roll": df["roll"].to_numpy(float)}
+
+
+def evaluate(df, point, strategy, v, tf, spread_mult=1.0, cost=None, first_signal=0):
+    """cost: from cost_kwargs (None = spread only, as before). spread_mult=0 = no costs at all (gross)."""
     sig = signals(df, strategy, v["sl_atr"], v["rr"], v["session"])
+    kw = dict(cost or {})
+    if spread_mult == 0:
+        kw = {}
+    if "roll" in kw and len(kw["roll"]) != len(df):
+        kw["roll"] = df["roll"].to_numpy(float)
     trades = bt.run(df, sig, point, max_hold=MAX_HOLD[tf], max_spread_frac=v["spread_frac"],
-                    spread_mult=spread_mult)
+                    spread_mult=spread_mult, first_signal=first_signal, **kw)
     return bt.stats(trades)
 
 
@@ -95,8 +116,9 @@ def main():
     ap.add_argument("--symbols", default=",".join(SYMBOLS))
     args = ap.parse_args()
 
-    s = Settings.load()
+    s = costs_mod.settings_with_extra(Settings.load())
     mt5_link.configure(s)
+    cost_model = costs_mod.load()
     t0 = time.time()
     rows = []
     for symbol in [x.strip().upper() for x in args.symbols.split(",") if x.strip()]:
@@ -106,9 +128,10 @@ def main():
             except Exception as e:  # noqa: BLE001
                 print(f"skip {symbol} {tf}: {e}")
                 continue
+            cost = cost_kwargs(df, symbol, cost_model)
             cut = int(len(df) * TUNE_SHARE)
             tune = df.iloc[:cut].reset_index(drop=True)
-            test = df.iloc[cut - 250:].reset_index(drop=True)      # 250 candles of indicator warm-up
+            test = df.iloc[cut - WARMUP:].reset_index(drop=True)   # warm-up candles: indicators only, no trades
             test_start = df["time"].iloc[cut]
             period = f"{test_start:%Y-%m-%d} to {df['time'].iloc[-1]:%Y-%m-%d}"
             tune_period = f"{df['time'].iloc[0]:%Y-%m-%d} to {df['time'].iloc[cut - 1]:%Y-%m-%d}"
@@ -117,17 +140,17 @@ def main():
             for strategy in STRATEGIES:
                 best, best_v = None, None
                 for v in variants(strategy):
-                    st = evaluate(tune, point, strategy, v, tf)
+                    st = evaluate(tune, point, strategy, v, tf, cost=cost)
                     if st["trades"] >= MIN_TUNE_TRADES and (best is None or st["avg_r"] > best["avg_r"]):
                         best, best_v = st, v
                 if best_v is None:
                     best_v = dict(DEFAULT)
-                    best = evaluate(tune, point, strategy, best_v, tf)
+                    best = evaluate(tune, point, strategy, best_v, tf, cost=cost)
                     best_v["_note"] = "no variant reached 30 tuning trades"
-                test_st = evaluate(test, point, strategy, best_v, tf)
-                stress = evaluate(test, point, strategy, best_v, tf, spread_mult=1.5)
-                dflt = evaluate(test, point, strategy, DEFAULT, tf)
-                gross = evaluate(test, point, strategy, best_v, tf, spread_mult=0.0)
+                test_st = evaluate(test, point, strategy, best_v, tf, cost=cost, first_signal=WARMUP)
+                stress = evaluate(test, point, strategy, best_v, tf, spread_mult=1.5, cost=cost, first_signal=WARMUP)
+                dflt = evaluate(test, point, strategy, DEFAULT, tf, cost=cost, first_signal=WARMUP)
+                gross = evaluate(test, point, strategy, best_v, tf, spread_mult=0.0, first_signal=WARMUP)
                 candidate = (test_st["trades"] >= 100 and test_st["avg_r"] > 0 and test_st["t"] >= 2
                              and stress["avg_r"] > 0)
                 rows.append({
@@ -185,8 +208,10 @@ def write_report(rows, secs):
         f"Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC in {secs / 60:.1f} min by "
         "`python -m scalpforge.research`. No orders were placed.",
         "",
-        "Method: MT5 bid candles with each candle's recorded spread. BUY fills at next open + spread, SELL "
-        "exits on the ask. Stop first if a candle touches both levels; gaps fill at the open. Max hold 60 "
+        "Method: MT5 bid candles (times converted to UTC candle by candle, summer time included). Costs: the "
+        "candle's spread times the measured real-spread factor (MT5 stores the lowest spread of each candle), "
+        "slippage on every market fill, swap at each rollover held, no commission on this account "
+        "(`reports/cost_model.json`). BUY fills at next open + spread, SELL exits on the ask. Stop first if a candle touches both levels; gaps fill at the open. Max hold 60 "
         "candles on M1, 36 on M5. Each history is split by time: variants (stop, reward:risk, spread filter, "
         "session) are picked on the older 70% and judged only on the newest 30%. **Stress** reruns the pick "
         "with spreads 1.5x wider. **Gross** reruns it with zero spread: the edge before any cost, which no account type can beat. **Default** is one fixed variant (SL 1.5xATR, RR 1.5, no filter, all hours) "

@@ -58,7 +58,8 @@ class Settings:
     magic: int = 880088
     symbol_map: Dict[str, str] = field(default_factory=dict)
     symbol_suffix: str = ""
-    server_utc_offset: str = ""            # blank = measure from a live tick
+    server_utc_offset: str = ""            # blank = measure from a live tick (only used when server_clock is "fixed")
+    server_clock: str = "ny_close"         # ny_close = server time is New York time + 7 h (HFM: UTC+2 winter, +3 summer)
     # --- optional MT5 auto-login (blank = attach to the terminal already logged in) ---
     mt5_login: str = ""
     mt5_password: str = field(default="", repr=False)
@@ -97,6 +98,7 @@ class Settings:
             symbol_map=_map("MT5_SYMBOL_MAP"),
             symbol_suffix=os.getenv("MT5_SYMBOL_SUFFIX", ""),
             server_utc_offset=os.getenv("MT5_SERVER_UTC_OFFSET_HOURS", "").strip(),
+            server_clock=(os.getenv("MT5_SERVER_CLOCK", "ny_close").strip().lower() or "ny_close"),
             mt5_login=os.getenv("MT5_LOGIN", "").strip(),
             mt5_password=os.getenv("MT5_PASSWORD", ""),
             mt5_server=os.getenv("MT5_SERVER", "").strip(),

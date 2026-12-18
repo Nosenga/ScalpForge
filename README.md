@@ -203,6 +203,13 @@ Stops are ATR-based, targets a multiple of the stop. Trades still open after 60 
 
 ## 🧪 Backtest Results
 
+> **Audit, 2026-12-18** (`reports/audit_2026-12-18.md`): candle times now follow HFM's New York-based summer time, the
+> backtest charges the real spread (MT5 candles store the lowest spread), slippage and swap, and every setup is
+> re-tested walk-forward (`python -m scalpforge.walkforward`: 6 windows, tune on 2, test the next, roll forward).
+> Result: **0 of 276 strategy/symbol/timeframe combinations passed**, and before costs the median is 0R. The gold
+> breakout is now -0.02R per trade. Costs are measured with `python -m scalpforge.costs`.
+
+
 Before any demo trading, every strategy was tested on HFM demo history with the broker's real per-candle spread, tuned on the older 70% and judged only on the newest 30% (`reports/backtest.md`, regenerate with `python -m scalpforge.research`).
 
 Result of the run on 2026-12-11: **0 of 50 strategy/symbol/timeframe combinations passed** (100+ held-out trades, average R > 0, t >= 2, still positive with 1.5x spread).

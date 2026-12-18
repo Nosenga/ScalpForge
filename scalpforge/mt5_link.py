@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from . import risk_guard
@@ -130,6 +131,36 @@ def timeframe(mt5, tf: str):
     return table[tf.upper()]
 
 
+NY = None
+
+
+def _ny():
+    global NY
+    if NY is None:
+        from zoneinfo import ZoneInfo
+        NY = ZoneInfo("America/New_York")
+    return NY
+
+
+def _ny_close_offset(utc_now: datetime) -> int:
+    """Server = New York + 7 h: 2 in the northern winter, 3 while the US is on daylight time."""
+    return 7 + int(utc_now.astimezone(_ny()).utcoffset().total_seconds() // 3600)
+
+
+def server_to_utc(t: pd.Series, s: Settings) -> pd.Series:
+    """Naive server times -> naive UTC, candle by candle (so summer history is right too).
+
+    Checked on HFM: US jobs reports (08:30 New York) sit at 15:30 server time in both
+    summer and winter, i.e. the server clock follows New York's daylight saving.
+    """
+    if getattr(s, "server_clock", "fixed") == "ny_close":
+        local = t - pd.Timedelta(hours=7)
+        amb = np.ones(len(local), dtype=bool)
+        return (local.dt.tz_localize(_ny(), ambiguous=amb, nonexistent="shift_forward")
+                .dt.tz_convert("UTC").dt.tz_localize(None))
+    return t - pd.Timedelta(hours=server_offset_hours(s))
+
+
 def server_offset_hours(s: Settings) -> int:
     """Hours to SUBTRACT from MT5 server time to get UTC (HFM: +2 winter, +3 summer).
 
@@ -141,6 +172,8 @@ def server_offset_hours(s: Settings) -> int:
     Set MT5_SERVER_UTC_OFFSET_HOURS in .env to skip all this.
     """
     global _offset_hours
+    if getattr(s, "server_clock", "fixed") == "ny_close":
+        return _ny_close_offset(datetime.now(timezone.utc))
     if s.server_utc_offset:
         return int(s.server_utc_offset)
     if _offset_hours is not None:
@@ -202,8 +235,7 @@ def rates(symbol: str, tf: str, count: int, s: Settings) -> pd.DataFrame:
     if r is None or len(r) == 0:
         raise RuntimeError(f"MT5 returned no candles for {sym} {tf}: {mt5.last_error()}")
     df = pd.DataFrame(r)
-    off = server_offset_hours(s)
-    df["time"] = pd.to_datetime(df["time"], unit="s") - pd.Timedelta(hours=off)
+    df["time"] = server_to_utc(pd.to_datetime(df["time"], unit="s"), s)
     df = df.rename(columns={"tick_volume": "volume"})
     return df[["time", "open", "high", "low", "close", "volume", "spread"]].reset_index(drop=True)
 
@@ -239,6 +271,9 @@ def positions(s: Settings, only_ours: bool = True) -> list:
 
 def _utc(server_ts: int, s: Settings) -> datetime:
     """MT5 stamps positions and deals in broker server time; convert to real UTC."""
+    if getattr(s, "server_clock", "fixed") == "ny_close":
+        t = server_to_utc(pd.Series([pd.to_datetime(server_ts, unit="s")]), s).iloc[0]
+        return t.to_pydatetime().replace(tzinfo=timezone.utc)
     return datetime.fromtimestamp(server_ts - server_offset_hours(s) * 3600, timezone.utc)
 
 

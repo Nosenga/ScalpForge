@@ -165,6 +165,7 @@
     <div class="ctl-grid">
       <div><label class="label" for="cTp">Take profit (pips)</label><input class="input mono" id="cTp" type="number" min="0" step="1"><div class="ctl-hint" id="hTp">0 = the strategy's tested exit</div></div>
       <div><label class="label" for="cLot">Lot size per trade</label><input class="input mono" id="cLot" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hLot"></div></div>
+      <div><label class="label" for="cRisk">Risk per trade (%)</label><input class="input mono" id="cRisk" type="number" min="0" max="5" step="0.1"><div class="ctl-hint">0 = fixed lot. Else the lot is sized so a stop-out loses this % of equity (same money on gold, silver, NAS100), up to the lot cap</div></div>
       <div><label class="label" for="cCap">Lot cap</label><input class="input mono" id="cCap" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hCap"></div></div>
       <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="ctl-hint" id="hOpen"></div></div>
       <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="ctl-hint">counted from 00:00 UTC (02:00 your time)</div></div>
@@ -344,7 +345,7 @@ async function refresh() {
   $('botBtn').textContent = running ? 'Pause bot' : 'Start bot';
   $('resetBtn').style.display = s.kill_switch ? '' : 'none';
   $('meta').textContent = (s.jobs.length ? s.jobs.length + ' job' + (s.jobs.length > 1 ? 's' : '') : 'No jobs')
-    + ` · lot ${s.controls.lot} · max ${s.controls.max_open} open · ${s.controls.max_trades_day}/day · TP ${s.controls.tp_pips ? s.controls.tp_pips + ' pips' : 'strategy'} · daily stop ${L.max_daily_loss_pct}%`
+    + ` · ${s.controls.risk_pct ? 'risk ' + s.controls.risk_pct + '% per trade' : 'lot ' + s.controls.lot} · max ${s.controls.max_open} open · ${s.controls.max_trades_day}/day · TP ${s.controls.tp_pips ? s.controls.tp_pips + ' pips' : 'strategy'} · daily stop ${L.max_daily_loss_pct}%`
     + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "experiment" ? "EXPERIMENT" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
     + ` · Telegram ${s.telegram ? (s.telegram_error ? 'error' : 'on') : 'off'}`
     + (a ? ` · ${a.server}` : '');
@@ -447,7 +448,7 @@ async function loadBacktest() {
 $('btFilter').onchange = renderBacktest;
 
 // ---- trade settings form
-const CTL = {cTp: 'tp_pips', cLot: 'lot', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day'};
+const CTL = {cTp: 'tp_pips', cLot: 'lot', cRisk: 'risk_pct', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day'};
 let ctlSaved = null, ctlDirty = false;
 function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; ctlDirty = false; ctlWarn(); }
 function ctlWarn() { $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; }

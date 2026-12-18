@@ -216,6 +216,7 @@ class Bot:
     def _tick(self):
         s = self.settings
         acc = mt5_link.account()
+        self._equity = float(acc.get("equity") or 0)
         # daily loss stop
         start_bal = mt5_link.day_start_balance(acc, s)
         if start_bal > 0 and not kill_switch_on():
@@ -476,7 +477,14 @@ class Bot:
             self.log("watch", f"{job['key']} would {action} (SL {sig['sl']:.5g}, TP {tp_dist:.5g}); "
                               f"not sent: {'kill switch on' if kill_switch_on() else 'trading off'}")
             return
-        res = mt5_link.place_order(job["symbol"], action, c.lot, float(sig["sl"]), tp_dist, s,
+        lot = c.lot
+        if c.risk_pct:
+            lot, money = ctl.risk_lot(getattr(self, "_equity", 0.0), c.risk_pct, float(sig["sl"]), meta, c.lot_cap)
+            if lot is None:
+                self.log("skip", f"{job['key']} {action}: the minimum lot would risk {money:.2f} at this stop, "
+                                 f"more than {c.risk_pct:g}% of equity")
+                return
+        res = mt5_link.place_order(job["symbol"], action, lot, float(sig["sl"]), tp_dist, s,
                                    comment=self._tag(job), controls=c)
         if res["success"]:
             sign = 1 if action == "BUY" else -1

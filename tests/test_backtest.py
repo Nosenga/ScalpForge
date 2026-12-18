@@ -82,3 +82,49 @@ def test_signals_do_not_look_ahead():
         full = signals(df, name, 1.5, 1.5)["signal"]
         cut = signals(df.iloc[:1000].reset_index(drop=True), name, 1.5, 1.5)["signal"]
         assert (full.iloc[:1000].to_numpy() == cut.to_numpy()).all(), name
+
+
+def _flat(n=40, price=100.0, spread=10):
+    import pandas as pd
+    t = pd.date_range("2026-12-01", periods=n, freq="5min")
+    return pd.DataFrame({"time": t, "open": price, "high": price + 0.05, "low": price - 0.05,
+                         "close": price, "volume": 1, "spread": spread})
+
+
+def _sig(n, at, side=1, sl=1.0, tp=2.0):
+    import numpy as np
+    import pandas as pd
+    s = np.zeros(n, int)
+    s[at] = side
+    return pd.DataFrame({"signal": s, "sl": sl, "tp": tp})
+
+
+def test_costs_slippage_spread_factor_swap_and_first_signal():
+    import numpy as np
+    from scalpforge import backtest as bt
+    df, n = _flat(), 40
+    # no costs: buy at 100 + 0.1 spread, closed on time at 100 -> -0.1 price / 1.0 stop
+    base = bt.run(df, _sig(n, 5), 0.01, max_hold=10)[0].r
+    assert round(base, 3) == -0.1
+    # spread factor 1.5 and 0.02 slippage on entry and time exit
+    r = bt.run(df, _sig(n, 5), 0.01, max_hold=10, spread_factor=1.5, slip=0.02)[0].r
+    assert round(r, 3) == round(-(0.15 + 0.02 + 0.02), 3)
+    # one rollover inside the trade costs swap_long
+    roll = np.zeros(n)
+    roll[9] = 1
+    r = bt.run(df, _sig(n, 5), 0.01, max_hold=10, swap_long=-0.3, roll=roll)[0].r
+    assert round(r, 3) == -0.4
+    # a rollover before the entry candle is not charged
+    roll = np.zeros(n)
+    roll[6] = 1
+    assert round(bt.run(df, _sig(n, 5), 0.01, max_hold=10, swap_long=-0.3, roll=roll)[0].r, 3) == -0.1
+    # signals before first_signal are ignored
+    assert bt.run(df, _sig(n, 5), 0.01, max_hold=10, first_signal=6) == []
+
+
+def test_take_profit_gets_no_slippage():
+    from scalpforge import backtest as bt
+    df = _flat()
+    df.loc[8, "high"] = 105
+    r = bt.run(df, _sig(40, 5, tp=2.0), 0.01, max_hold=10, slip=0.05)[0]
+    assert r.reason == "tp" and round(r.r, 3) == 2.0

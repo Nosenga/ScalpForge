@@ -41,3 +41,33 @@ AI Desk does not have a proven edge. It is essentially the Asian-range breakout 
 **Account size problem.** The median stop is about $22 of gold. At 0.01 lot that is about R400, roughly 24% of a R1,650 account. In demo mode, SIZE therefore vetoes every trade at the default 3% maximum risk. Paper mode allows it (`AI_DESK_PAPER_MAX_RISK_PERCENT=100`) so the signal can still be measured, and the log shows the real risk % on every vote.
 
 **Recommendation.** Run `AI_DESK_MODE=paper` for 2-3 months next to the Asian-range job. Then use the log to check whether the news vote (SOCIAL) actually removes losers. Don't use demo mode until then.
+
+## Paper test setup (added 2026-12-18)
+
+**Kill rule, written down before the test starts.** After 60 trading days of paper trading, a desk is switched off for good if its average is below +0.10R per trade or its t is below 1.5. No tuning. The AI Desk dashboard tab shows the rule and each desk's progress.
+
+**Two desks run side by side.**
+- *full*: all agents.
+- *core*: SCAN + SIZE + RISK only. It always runs on paper.
+
+If core does as well as full, the news and VET agents are dead weight.
+
+**Headline dataset.** `state/ai_desk_headlines.jsonl` saves every new headline once, with:
+- its keyword score
+- gold's price when the headline was first seen
+- the price 30 minutes later, and the move in $ and in ATR
+
+**Daily summary.** Once a day, `state/ai_desk_log.jsonl` gets one `daily_summary` line per desk, covering the previous UTC day (written when the bot first runs on the new day). It holds candles, setups, trades taken, vetoes per agent, agent errors and paper average R.
+
+**Stop size.** The $22 median stop is already the mid-range stop, which is the default. The tighter 1.5 ATR stop has a median of $7, but it loses in the backtest (-0.08R over 546 trades). Even $7 at 0.01 lot is about 7.6% of R1,650, so no stop fits the 3% demo limit on this account.
+
+## BTC M5 (added 2026-12-18): same rules, real HFM spread (~$40-60), 7.7 slippage
+
+| Test | Trades | Win % | Avg R | t |
+|---|---|---|---|---|
+| As specified | 376 | 35.9 | **-0.13** | -2.41 |
+| Weekends only | 62 | 25.8 | -0.29 | -2.51 |
+| 72 variants | | | mean -0.18 | 0 of 72 positive |
+| Walk-forward | 160 | 33.8 | **-0.25** | -2.96 |
+
+On BTC the setup clearly **loses**, and weekends are the worst. The median stop is about $513, roughly 5.6% of the account at 0.01 lot. BTC runs as its own paper desk (`AI_DESK_SYMBOLS=XAUUSD,BTCUSD`), with separate stats, kill-rule counter and headline file (`state/ai_desk_headlines_BTCUSD.jsonl`), so its results don't mix with gold's. BTC has its own news keywords: war and fear count as bearish for BTC, while they're bullish for gold, and ETF flows, hacks and regulation are included.

@@ -15,7 +15,9 @@ Time exit after 36 candles (3 hours, the bot's M5 max hold). No rollover is cros
 Walk-forward: 6 equal windows; for windows 2-6 pick the best variant on all earlier data (>= 30 trades), score it on
 the next window only. $ are per 0.01 lot ($1 per 1.00 gold move).
 
-Usage: python reports/scripts/ai_desk_backtest.py [path/to/XAUUSD_M5.pkl]
+Usage: python reports/scripts/ai_desk_backtest.py [path/to/SYMBOL_M5.pkl] [slippage] [min spread points]
+  gold (default): state/cache/XAUUSD_M5.pkl 0.27 34
+  BTC:            state/cache/BTCUSD_M5.pkl 7.7 0     (slippage measured in reports/cost_model.json)
 """
 import itertools
 import sys
@@ -25,7 +27,9 @@ import numpy as np
 import pandas as pd
 
 PKL = sys.argv[1] if len(sys.argv) > 1 else "state/cache/XAUUSD_M5.pkl"
-SLIP, MIN_SPREAD_PTS, HOLD = 0.27, 34, 36
+SLIP = float(sys.argv[2]) if len(sys.argv) > 2 else 0.27
+MIN_SPREAD_PTS = float(sys.argv[3]) if len(sys.argv) > 3 else 34
+HOLD = 36
 
 
 def load(path):
@@ -127,7 +131,7 @@ if __name__ == "__main__":
     name = lambda v: f"stop {v[0]}, {v[1]:g}R, VET {'on' if v[2] else 'off'}, near {v[3]} ATR, {'1/day' if v[4] else 'any'}"  # noqa: E731
     res = {v: run(d, v[0], v[1], v[2], v[3], v[4]) for v in V}
     rows = pd.DataFrame([dict(variant=name(v), **summ(r)) for v, r in res.items()]).sort_values("avgR", ascending=False)
-    rows.to_csv("ai_desk_variants.csv", index=False)
+    rows.to_csv("ai_desk_variants" + ("" if "XAUUSD" in PKL else "_" + PKL.replace("\\", "/").split("/")[-1].split("_")[0]) + ".csv", index=False)
     pd.set_option("display.width", 200)
     print(f"\n{len(V)} variants; positive: {(rows.avgR > 0).sum()}; mean avgR {rows.avgR.mean():.3f}")
     print(rows.head(6).to_string(index=False))

@@ -687,7 +687,7 @@ function renderDesk(s) {
   const badge = {collecting: 'badge-blue', pass: 'badge-green', kill: 'badge-red'};
   const desks = Object.entries(d.desks || {});
   $('adDesks').innerHTML = desks.map(([name, x]) => { const k = x.kill_rule;
-    return `<tr><td>${esc(name === 'full' ? 'Full pipeline' : 'Core (SCAN + SIZE + RISK)')}</td><td class="mono" style="font-size:.75rem">${esc(x.agents.join(' '))}</td>
+    return `<tr><td><b>${esc(x.symbol || '')}</b> ${esc(x.desk === 'core' ? 'Core (SCAN + SIZE + RISK)' : 'Full pipeline')}</td><td class="mono" style="font-size:.75rem">${esc(x.agents.join(' '))}</td>
       <td class="num">${esc(k.trading_days)} / ${esc(k.days_needed)}</td><td class="num">${esc(k.trades)}</td>
       <td class="num ${k.avg_r == null ? '' : cls(k.avg_r)}">${k.avg_r == null ? '–' : signed(k.avg_r, 3)}</td><td class="num">${k.t == null ? '–' : esc(k.t)}</td>
       <td><span class="badge ${badge[k.status] || 'badge-blue'}">${esc(k.status)}</span> <span class="text-3" style="font-size:.75rem">${esc(k.text)}</span></td></tr>`; }).join('')

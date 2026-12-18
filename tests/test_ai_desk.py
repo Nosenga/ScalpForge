@@ -278,24 +278,73 @@ def test_runner_runs_full_and_core_desks_logs_and_rolls_day(tmp_path, monkeypatc
     bot = FakeBot()
     r = ad.AIDeskRunner(bot, ad.DeskConfig(mode="paper"), state_dir=str(tmp_path))
     out = r.tick()
-    assert set(out) == {"full", "core"} and r.tick() is None                  # once per candle
+    assert set(out) == {"XAUUSD full", "XAUUSD core"} and r.tick() is None                  # once per candle
     rows = [json.loads(x) for x in open(tmp_path / "ai_desk_log.jsonl").read().splitlines()]
     assert {x["desk"] for x in rows} == {"full", "core"} and all(x["type"] == "decision" for x in rows)
     core = next(x for x in rows if x["desk"] == "core")
     assert {a["agent"] for a in core["agents"]} >= {"vet"} and \
         next(a for a in core["agents"] if a["agent"] == "vet")["reason"] == "switched off"
-    if out["core"]["order"]:
+    if out["XAUUSD core"]["order"]:
         assert "ai_desk_core:XAUUSD:M5" in bot.paper
-    r.tally["full"].date = "2026-12-20"                                        # pretend yesterday
-    r.tally["core"].date = "2026-12-20"
+    r.tally[("XAUUSD", "full")].date = "2026-12-20"                            # pretend yesterday
+    r.tally[("XAUUSD", "core")].date = "2026-12-20"
     r._roll_day("2026-12-21")
     rows = [json.loads(x) for x in open(tmp_path / "ai_desk_log.jsonl").read().splitlines()]
     assert [x["desk"] for x in rows if x["type"] == "daily_summary"] == ["full", "core"]
     st = r.status()
-    assert st["desks"]["full"]["kill_rule"]["status"] == "collecting" and "full" in st["last"]
-    assert len(r.headlines.pending) == 1
+    assert st["desks"]["XAUUSD full"]["kill_rule"]["status"] == "collecting" and "XAUUSD full" in st["last"]
+    assert st["desks"]["XAUUSD full"]["kill_rule"]["started"] is not None
+    assert len(r.headlines["XAUUSD"].pending) == 1
 
 
 def test_runner_off_does_nothing(tmp_path):
     r = ad.AIDeskRunner(FakeBot(), ad.DeskConfig(mode="off"), state_dir=str(tmp_path))
     assert r.tick() is None and r.headlines is None and r.status()["mode"] == "off"
+
+
+def test_btc_keywords_differ_from_gold():
+    war = ["Missile attack sparks war fears, stocks fall"]
+    assert ad.keyword_sentiment(war, "XAUUSD")["score"] == 1.0        # safe haven for gold
+    assert ad.keyword_sentiment(war, "BTCUSD")["score"] == -1.0       # risk-off for bitcoin
+    assert ad.keyword_sentiment(["Bitcoin ETF inflows hit record high"], "BTCUSD")["score"] == 1.0
+    assert ad.keyword_sentiment(["Crypto exchange hack drains funds"], "BTCUSD")["score"] == -1.0
+
+
+def test_symbols_from_env(monkeypatch):
+    monkeypatch.setenv("AI_DESK_SYMBOLS", "xauusd, BTCUSD")
+    c = ad.DeskConfig.from_env()
+    assert c.symbols == ("XAUUSD", "BTCUSD") and c.symbol == "XAUUSD"
+    monkeypatch.delenv("AI_DESK_SYMBOLS")
+    monkeypatch.setenv("AI_DESK_SYMBOL", "BTCUSD")
+    assert ad.DeskConfig.from_env().symbols == ("BTCUSD",)
+
+
+def test_runner_keeps_symbols_apart_and_one_failing_symbol_does_not_stop_the_other(tmp_path, monkeypatch):
+    from scalpforge import mt5_link
+    gold = candles(last=2000.95)
+    btc = candles(base=44000.0, last=44000.95)
+    def rates(sym, *a, **k):
+        if sym == "EURUSD":
+            raise RuntimeError("market closed")
+        df = gold if sym == "XAUUSD" else btc
+        return pd.concat([df, df.tail(1).assign(time=df["time"].iloc[-1] + pd.Timedelta(minutes=5))], ignore_index=True)
+    monkeypatch.setattr(mt5_link, "rates", rates)
+    monkeypatch.setattr(mt5_link, "account", lambda: {"trade_mode": "DEMO", "balance": 1000, "equity": 1000})
+    monkeypatch.setattr(mt5_link, "symbol_meta", lambda *a: META)
+    monkeypatch.setattr(mt5_link, "tick", lambda sym, s: {"bid": 2000.95, "ask": 2001.29} if sym == "XAUUSD"
+                        else {"bid": 44000.95, "ask": 44001.29})
+    for f in ("positions", "day_start_balance", "losing_trades_today"):
+        monkeypatch.setattr(mt5_link, f, lambda *a, f=f: [] if f == "positions" else 0)
+    calls = []
+    monkeypatch.setattr(ad, "fetch_headlines", lambda *a, **k: calls.append(1) or [{"title": "Bitcoin jumps as dollar falls"}])
+    bot = FakeBot()
+    r = ad.AIDeskRunner(bot, ad.DeskConfig(mode="paper", symbols=("XAUUSD", "EURUSD", "BTCUSD")), state_dir=str(tmp_path))
+    out = r.tick()
+    assert set(out) == {"XAUUSD full", "XAUUSD core", "BTCUSD full", "BTCUSD core"}
+    assert len(calls) == 1                                                   # headlines fetched once per pass
+    assert any("EURUSD" in m for k, m in bot.logs if k == "error")
+    rows = [json.loads(x) for x in open(tmp_path / "ai_desk_log.jsonl").read().splitlines()]
+    assert {x["symbol"] for x in rows} == {"XAUUSD", "BTCUSD"}
+    assert (tmp_path / "ai_desk_headlines_BTCUSD_pending.json").exists()
+    st = r.status()
+    assert st["desks"]["BTCUSD full"]["key"] == "ai_desk:BTCUSD:M5" and st["desks"]["BTCUSD core"]["key"] == "ai_desk_core:BTCUSD:M5"

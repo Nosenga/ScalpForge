@@ -33,7 +33,8 @@ Files (all in state/):
 
 Settings (.env), everything off by default:
     AI_DESK_MODE=off            off | paper (log + pretend trades, no orders) | demo (real orders, DEMO account only)
-    AI_DESK_SYMBOL=XAUUSD
+    AI_DESK_SYMBOLS=XAUUSD      comma-separated; each symbol gets its own desks, stats, kill-rule counter and
+                                headline file (e.g. XAUUSD,BTCUSD). Backtest: gold ~flat, BTC LOSES (reports/ai_desk.md)
     AI_DESK_AGENTS=scan,crawler,social,vet,size,risk     drop a name to switch that agent off (it then abstains)
     AI_DESK_RISK_PERCENT=1.0    SIZE: risk per trade, % of balance
     AI_DESK_MAX_RISK_PERCENT=3.0  SIZE (demo mode): VETO if the broker's minimum lot would risk more than this
@@ -47,6 +48,8 @@ Settings (.env), everything off by default:
                                 news/VET agents can be judged by comparison
     AI_DESK_LLM=off             off | gemini | groq: optional free LLM scores headlines instead of keywords
     AI_DESK_LLM_KEY=            your free API key (never commit it)
+    AI_DESK_LLM_MODEL=          optional model name if the default is retired (Groq: llama-3.1-8b-instant). If the
+                                call fails, CRAWLER falls back to keywords and its reason says "(keywords)".
 """
 
 from __future__ import annotations
@@ -90,6 +93,7 @@ class AgentResult:
 class DeskConfig:
     mode: str = "off"
     symbol: str = "XAUUSD"
+    symbols: tuple = ("XAUUSD",)
     agents: tuple = ALL_AGENTS
     near_atr: float = 0.3
     stop: str = "mid"
@@ -103,21 +107,25 @@ class DeskConfig:
     compare: bool = True
     llm: str = "off"
     llm_key: str = field(default="", repr=False)
+    llm_model: str = ""
 
     @classmethod
     def from_env(cls) -> "DeskConfig":
         g = os.getenv
         mode = g("AI_DESK_MODE", "off").strip().lower()
         agents = tuple(a.strip().lower() for a in g("AI_DESK_AGENTS", ",".join(ALL_AGENTS)).split(",") if a.strip())
+        syms = tuple(x.strip().upper() for x in (g("AI_DESK_SYMBOLS") or g("AI_DESK_SYMBOL") or "XAUUSD").split(",")
+                     if x.strip()) or ("XAUUSD",)
         feeds = tuple(u.strip() for u in g("AI_DESK_FEEDS", ",".join(DEFAULT_FEEDS)).split(",") if u.strip())
         return cls(mode=mode if mode in ("off", "paper", "demo") else "off",
-                   symbol=g("AI_DESK_SYMBOL", "XAUUSD").strip().upper(), agents=agents,
+                   symbol=syms[0], symbols=syms, agents=agents,
                    stop=g("AI_DESK_STOP", "mid").strip().lower(), rr=float(g("AI_DESK_RR", "3.0")),
                    risk_percent=float(g("AI_DESK_RISK_PERCENT", "1.0")),
                    max_risk_percent=float(g("AI_DESK_MAX_RISK_PERCENT", "3.0")),
                    paper_max_risk_percent=float(g("AI_DESK_PAPER_MAX_RISK_PERCENT", "100")), feeds=feeds,
                    compare=g("AI_DESK_COMPARE", "true").strip().lower() in ("1", "true", "yes", "on"),
-                   llm=g("AI_DESK_LLM", "off").strip().lower(), llm_key=g("AI_DESK_LLM_KEY", "").strip())
+                   llm=g("AI_DESK_LLM", "off").strip().lower(), llm_key=g("AI_DESK_LLM_KEY", "").strip(),
+                   llm_model=g("AI_DESK_LLM_MODEL", "").strip())
 
 
 # ------------------------------------------------------------------ indicators
@@ -196,6 +204,27 @@ BEAR_WORDS = ("rate hike", "hikes rates", "hawkish", "stronger dollar", "dollar 
 RELEVANT = re.compile(r"gold|xau|bullion|fed\b|fomc|powell|dollar|usd|yield|treasur|inflation|cpi|pce|payroll|nfp|"
                       r"rate|geopolit|war\b|tariff", re.I)
 
+# Bitcoin reacts differently: war/fear is risk-OFF (bad for BTC), ETF flows and regulation matter.
+BTC_BULL = ("rate cut", "cuts rates", "dovish", "weaker dollar", "dollar falls", "dollar weakens", "risk-on",
+            "etf inflow", "inflows", "etf approval", "approves", "adoption", "reserve", "bitcoin rises", "bitcoin rallies",
+            "bitcoin jumps", "bitcoin climbs", "bitcoin higher", "btc rises", "btc rallies", "btc jumps", "crypto rally",
+            "record high", "all-time high", "short squeeze", "easing", "stimulus")
+BTC_BEAR = ("rate hike", "hikes rates", "hawkish", "stronger dollar", "dollar rises", "dollar gains", "risk-off",
+            "etf outflow", "outflows", "hack", "exploit", "ban", "crackdown", "lawsuit", "sues", "liquidation",
+            "bitcoin falls", "bitcoin drops", "bitcoin slides", "bitcoin tumbles", "bitcoin lower", "btc falls",
+            "btc drops", "btc slides", "crypto selloff", "crypto sell-off", "sell-off", "war", "attack", "missile",
+            "tightening", "hot inflation", "bankruptcy", "insolvency")
+BTC_RELEVANT = re.compile(r"bitcoin|btc|crypto|ether|etf|stablecoin|coinbase|binance|sec\b|fed\b|fomc|powell|dollar|"
+                          r"usd|yield|inflation|cpi|rate|risk|war\b|tariff|nasdaq|stocks", re.I)
+
+# symbol -> (asset name for the LLM, relevance filter, bullish words, bearish words)
+PROFILES = {"XAUUSD": ("gold", RELEVANT, BULL_WORDS, BEAR_WORDS),
+            "BTCUSD": ("bitcoin", BTC_RELEVANT, BTC_BULL, BTC_BEAR)}
+
+
+def profile(symbol: str):
+    return PROFILES.get(str(symbol).upper(), PROFILES["XAUUSD"])
+
 
 def fetch_headlines(feeds: tuple, hours: float, now: Optional[datetime] = None,
                     opener: Callable[[str], bytes] = None) -> List[Dict[str, Any]]:
@@ -225,14 +254,16 @@ def fetch_headlines(feeds: tuple, hours: float, now: Optional[datetime] = None,
     return out
 
 
-def keyword_sentiment(titles: List[str]) -> Optional[Dict[str, Any]]:
-    """Gold sentiment from keywords: (bull - bear) / (bull + bear). None when no relevant headline has a keyword."""
+def keyword_sentiment(titles: List[str], symbol: str = "XAUUSD") -> Optional[Dict[str, Any]]:
+    """Sentiment for the symbol from keywords: (bull - bear) / (bull + bear). None when no relevant headline has a
+    keyword. Gold and bitcoin have their own word lists (PROFILES); other symbols use gold's."""
+    _, relevant, bull_words, bear_words = profile(symbol)
     bull = bear = used = 0
     for t in titles:
-        if not RELEVANT.search(t):
+        if not relevant.search(t):
             continue
         low = t.lower()
-        b, s = sum(w in low for w in BULL_WORDS), sum(w in low for w in BEAR_WORDS)
+        b, s = sum(w in low for w in bull_words), sum(w in low for w in bear_words)
         if b or s:
             used += 1
             bull, bear = bull + b, bear + s
@@ -245,17 +276,18 @@ def llm_sentiment(titles: List[str], cfg: DeskConfig, poster: Callable = None) -
     """Optional: ask a free LLM (Gemini or Groq free tier) for one gold-sentiment number -1..+1. None on any failure."""
     if cfg.llm not in ("gemini", "groq") or not cfg.llm_key or not titles:
         return None
-    prompt = ("Rate the combined effect of these headlines on the gold price over the next few hours, "
+    prompt = (f"Rate the combined effect of these headlines on the {profile(cfg.symbol)[0]} price over the next few hours, "
               "as ONE number from -1 (very bearish) to 1 (very bullish), 0 if unrelated. Reply with the number only.\n- "
               + "\n- ".join(titles[:40]))
     if cfg.llm == "gemini":
-        url = ("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key="
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/" + (cfg.llm_model or "gemini-2.0-flash")
+               + ":generateContent?key="
                + cfg.llm_key)
         body, headers = {"contents": [{"parts": [{"text": prompt}]}]}, {}
         pick = lambda j: j["candidates"][0]["content"]["parts"][0]["text"]  # noqa: E731
     else:
         url = "https://api.groq.com/openai/v1/chat/completions"
-        body = {"model": "llama-3.1-8b-instant", "messages": [{"role": "user", "content": prompt}], "temperature": 0}
+        body = {"model": cfg.llm_model or "llama-3.1-8b-instant", "messages": [{"role": "user", "content": prompt}], "temperature": 0}
         headers = {"Authorization": f"Bearer {cfg.llm_key}"}
         pick = lambda j: j["choices"][0]["message"]["content"]  # noqa: E731
     poster = poster or (lambda u, b, h: json.loads(urllib.request.urlopen(urllib.request.Request(
@@ -275,9 +307,9 @@ def crawler_agent(cfg: DeskConfig, headlines: Optional[List[Dict[str, Any]]] = N
     if headlines is None:
         headlines = fetch_headlines(cfg.feeds, cfg.news_hours, now)
     titles = [h["title"] for h in headlines]
-    res = llm_sentiment(titles, cfg) or keyword_sentiment(titles)
+    res = llm_sentiment(titles, cfg) or keyword_sentiment(titles, cfg.symbol)
     if res is None:
-        return AgentResult("crawler", ABSTAIN, f"{len(titles)} headlines, none relevant to gold",
+        return AgentResult("crawler", ABSTAIN, f"{len(titles)} headlines, none relevant to {profile(cfg.symbol)[0]}",
                            {"sentiment": None, "count": len(titles)})
     return AgentResult("crawler", ABSTAIN,
                        f"sentiment {res['score']:+.2f} from {res.get('headlines', 0)} headline(s)"
@@ -421,14 +453,14 @@ def run_pipeline(m5: pd.DataFrame, ctx: Dict[str, Any], cfg: DeskConfig, setting
         lot = next((r.data.get("lot") for r in results if r.agent == "size" and r.data.get("lot")), settings.lot)
         order = {"symbol": cfg.symbol, "action": direction, "lot": lot, "sl_distance": stop,
                  "tp_distance": scan.data["target_distance"]}
-    return {"candle": str(m5["time"].iloc[-1]), "results": results, "chief": chief, "order": order}
+    return {"symbol": cfg.symbol, "candle": str(m5["time"].iloc[-1]), "results": results, "chief": chief, "order": order}
 
 
 def log_decision(decision: Dict[str, Any], path: str, mode: str, fill: Optional[Dict[str, Any]] = None,
                  desk: str = "full") -> None:
     """Append one JSON line: every agent's verdict + reason, CHIEF's call, and what FILLS did."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    row = {"type": "decision", "desk": desk, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
+    row = {"type": "decision", "symbol": decision.get("symbol"), "desk": desk, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
            "candle": decision["candle"], "agents": [asdict(r) for r in decision["results"]],
            "chief": asdict(decision["chief"]), "order": decision["order"], "fill": fill}
     with open(path, "a", encoding="utf-8") as f:
@@ -465,8 +497,8 @@ class DailyTally:
             if r.reason.startswith("agent error"):
                 self.errors[r.agent.upper()] = self.errors.get(r.agent.upper(), 0) + 1
 
-    def summary(self, closed_r: List[float]) -> Dict[str, Any]:
-        return {"type": "daily_summary", "date": self.date, "desk": self.desk, "candles": self.candles,
+    def summary(self, closed_r: List[float], symbol: str = "XAUUSD") -> Dict[str, Any]:
+        return {"type": "daily_summary", "date": self.date, "symbol": symbol, "desk": self.desk, "candles": self.candles,
                 "setups": self.setups, "trades_taken": self.taken, "vetoes": self.vetoes, "agent_errors": self.errors,
                 "paper_closed": len(closed_r), "avg_R": round(float(np.mean(closed_r)), 3) if closed_r else None,
                 "agents_on": [a.upper() for a in self.agents] + ["FILLS", "CHIEF"]}
@@ -519,8 +551,8 @@ class HeadlineRecorder:
     """Builds your own news dataset: each new headline is written once to ai_desk_headlines.jsonl with its keyword
     score, gold's price when first seen and 30 minutes later. Pending ones survive a restart (a small json file)."""
 
-    def __init__(self, path: str, minutes: int = 30):
-        self.path, self.minutes = path, minutes
+    def __init__(self, path: str, minutes: int = 30, symbol: str = "XAUUSD"):
+        self.path, self.minutes, self.symbol = path, minutes, symbol
         self.pending_path = path.replace(".jsonl", "_pending.json")
         self.pending: List[Dict[str, Any]] = []
         self.seen: set = set()
@@ -544,9 +576,9 @@ class HeadlineRecorder:
             if h["title"] in self.seen:
                 continue
             self.seen.add(h["title"])
-            ks = keyword_sentiment([h["title"]])
-            self.pending.append({"title": h["title"], "published": h.get("time"), "source": h.get("source"),
-                                 "relevant": bool(RELEVANT.search(h["title"])),
+            ks = keyword_sentiment([h["title"]], self.symbol)
+            self.pending.append({"symbol": self.symbol, "title": h["title"], "published": h.get("time"),
+                                 "source": h.get("source"), "relevant": bool(profile(self.symbol)[1].search(h["title"])),
                                  "keyword_score": ks["score"] if ks else None,
                                  "seen": now.isoformat(timespec="seconds"), "price": price})
             new += 1
@@ -587,10 +619,11 @@ def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None
 
 
 class AIDeskRunner:
-    """Called from the bot loop every poll; runs the desks once per newly closed M5 candle.
+    """Called from the bot loop every poll; runs the desks once per newly closed M5 candle of each symbol.
 
-    Desks: "full" (AI_DESK_AGENTS) and, with AI_DESK_COMPARE=true, "core" (SCAN + SIZE + RISK, always paper).
-    Only the full desk can send real orders, and only in demo mode."""
+    For every symbol in AI_DESK_SYMBOLS: a "full" desk (AI_DESK_AGENTS) and, with AI_DESK_COMPARE=true, a "core"
+    desk (SCAN + SIZE + RISK, always paper). Each (symbol, desk) has its own paper trade, stats and kill-rule
+    counter. Only full desks can send real orders, and only in demo mode."""
 
     def __init__(self, bot, cfg: Optional[DeskConfig] = None, state_dir: Optional[str] = None):
         from scalpforge.config import STATE_DIR
@@ -599,12 +632,14 @@ class AIDeskRunner:
         self.state_dir = state_dir or STATE_DIR
         self.log_path = os.path.join(self.state_dir, "ai_desk_log.jsonl")
         self.events_path = os.path.join(self.state_dir, "events.jsonl")
+        self.symbols = tuple(self.cfg.symbols) or (self.cfg.symbol,)
         self.desks = {"full": tuple(self.cfg.agents)}
         if self.cfg.compare:
             self.desks["core"] = CORE_AGENTS
-        self.tally = {d: DailyTally(d, a) for d, a in self.desks.items()}
-        self.headlines = HeadlineRecorder(os.path.join(self.state_dir, "ai_desk_headlines.jsonl")) if self.enabled else None
-        self.last_candle = None
+        self.tally = {(sym, d): DailyTally(d, a) for sym in self.symbols for d, a in self.desks.items()}
+        self.headlines = ({sym: HeadlineRecorder(self.headline_path(sym), symbol=sym) for sym in self.symbols}
+                          if self.enabled else None)
+        self.last_candle: Dict[str, Any] = {}
         self.last: Dict[str, Dict[str, Any]] = {}
         self._status_cache = (None, None)
 
@@ -612,66 +647,93 @@ class AIDeskRunner:
     def enabled(self) -> bool:
         return self.cfg.mode in ("paper", "demo")
 
-    def key(self, desk: str) -> str:
-        return DESK_KEYS[desk].format(sym=self.cfg.symbol)
+    def headline_path(self, sym: str) -> str:
+        name = "ai_desk_headlines.jsonl" if sym == "XAUUSD" else f"ai_desk_headlines_{sym}.jsonl"
+        return os.path.join(self.state_dir, name)
 
-    def started(self) -> Optional[str]:
-        """Date of the first logged decision = when paper trading began."""
+    @staticmethod
+    def key(sym: str, desk: str) -> str:
+        return DESK_KEYS[desk].format(sym=sym)
+
+    def started(self, sym: str) -> Optional[str]:
+        """Date of the first logged decision for this symbol = when its paper test began."""
         try:
             with open(self.log_path, encoding="utf-8") as f:
-                return json.loads(f.readline())["time"][:10]
+                for line in f:
+                    row = json.loads(line)
+                    if row.get("type", "decision") == "decision" and (row.get("symbol") or "XAUUSD") == sym:
+                        return row["time"][:10]
         except (OSError, ValueError, KeyError):
-            return None
+            pass
+        return None
 
     def _roll_day(self, today: str) -> None:
-        for desk, t in self.tally.items():
+        for (sym, desk), t in self.tally.items():
             if t.date and t.date != today:
-                closed = [x["r"] for x in paper_results(self.events_path, self.key(desk)) if x["time"][:10] == t.date]
-                _append(self.log_path, t.summary(closed))
+                closed = [x["r"] for x in paper_results(self.events_path, self.key(sym, desk)) if x["time"][:10] == t.date]
+                _append(self.log_path, t.summary(closed, sym))
             if t.date != today:
                 t.reset(today)
 
     def tick(self) -> Optional[Dict[str, Any]]:
         if not self.enabled:
             return None
-        from scalpforge import mt5_link
-        s = self.bot.settings
-        m5 = mt5_link.rates(self.cfg.symbol, "M5", 400, s).iloc[:-1].reset_index(drop=True)   # drop the forming candle
-        if len(m5) == 0 or m5["time"].iloc[-1] == self.last_candle:
-            return None
-        self.last_candle = m5["time"].iloc[-1]
         now = datetime.now(timezone.utc)
         self._roll_day(now.date().isoformat())
+        news: Optional[List[Dict[str, Any]]] = None
+        done = {}
+        for sym in self.symbols:
+            try:
+                done.update(self._tick_symbol(sym, now, news))
+                news = self._news
+            except Exception as e:  # noqa: BLE001  (one symbol failing, e.g. market closed, must not stop the other)
+                msg = f"AI Desk {sym}: {e}"
+                if self.bot.__dict__.get("last_eval", {}).get(f"ai_desk:{sym}", {}).get("result") != msg:
+                    self.bot.log("error", msg)
+                self.bot.__dict__.setdefault("last_eval", {})[f"ai_desk:{sym}"] = {"candle": "-", "result": msg}
+        return done or None
+
+    def _tick_symbol(self, sym: str, now: datetime, news: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+        from scalpforge import mt5_link
+        s = self.bot.settings
+        self._news = news
+        m5 = mt5_link.rates(sym, "M5", 400, s).iloc[:-1].reset_index(drop=True)   # drop the forming candle
+        if len(m5) == 0 or m5["time"].iloc[-1] == self.last_candle.get(sym):
+            return {}
+        self.last_candle[sym] = m5["time"].iloc[-1]
         price = float(m5["close"].iloc[-1])
-        news = None
-        try:                                            # one fetch per candle, shared by both desks and the dataset
-            news = fetch_headlines(self.cfg.feeds, self.cfg.news_hours, now)
-            self.headlines.resolve(now, price, float(atr(m5).iloc[-1]))
-            self.headlines.add(news, now, price)
+        try:                                            # one fetch per pass, shared by all symbols, desks and datasets
+            if news is None:
+                news = self._news = fetch_headlines(self.cfg.feeds, self.cfg.news_hours, now)
+            rec = self.headlines[sym]
+            rec.resolve(now, price, float(atr(m5).iloc[-1]))
+            rec.add(news, now, price)
         except Exception as e:  # noqa: BLE001  (news problems never stop the desk; CRAWLER then abstains)
             self.bot.log("warn", f"AI Desk headlines: {e}")
         acc = mt5_link.account()
         paper = self.bot.__dict__.get("paper") or {}
-        base = {"symbol": self.cfg.symbol, "account": acc, "meta": mt5_link.symbol_meta(self.cfg.symbol, s),
-                "tick": mt5_link.tick(self.cfg.symbol, s), "positions": mt5_link.positions(s),
+        base = {"symbol": sym, "account": acc, "meta": mt5_link.symbol_meta(sym, s),
+                "tick": mt5_link.tick(sym, s), "positions": mt5_link.positions(s),
                 "day_start_balance": mt5_link.day_start_balance(acc, s),
                 "losses_today": mt5_link.losing_trades_today(s)}
+        out = {}
         for desk, agents in self.desks.items():
-            key = self.key(desk)
+            key = self.key(sym, desk)
             mode = self.cfg.mode if desk == "full" else "paper"
-            ctx = {**base, "paper_positions": [{"symbol": self.cfg.symbol, "comment": TAG}] if key in paper else []}
+            ctx = {**base, "paper_positions": [{"symbol": sym, "comment": TAG}] if key in paper else []}
             if mode == "paper":
                 ctx["positions"] = []                   # paper desks only compete with their own paper trade
-            cfg = replace(self.cfg, agents=agents, mode=mode)
+            cfg = replace(self.cfg, symbol=sym, agents=agents, mode=mode)
             decision = run_pipeline(m5, ctx, cfg, s, headlines=news if news is not None else [])
             fill = fills_agent(decision["order"], mode, s, self.bot, key=key) if decision["order"] else None
             log_decision(decision, self.log_path, mode, fill, desk=desk)
-            self.tally[desk].add(decision, bool(fill and fill.get("success")))
-            self.last[desk] = decision
+            self.tally[(sym, desk)].add(decision, bool(fill and fill.get("success")))
+            self.last[f"{sym} {desk}"] = decision
+            out[f"{sym} {desk}"] = decision
             if decision["order"]:
-                self.bot.log("ai_desk", f"AI Desk ({desk}) {decision['chief'].reason}: {decision['order']['action']} "
-                                        f"{self.cfg.symbol} ({mode}) -> {fill}", job=key)
-        return self.last
+                self.bot.log("ai_desk", f"AI Desk ({sym} {desk}) {decision['chief'].reason}: "
+                                        f"{decision['order']['action']} {sym} ({mode}) -> {fill}", job=key)
+        return out
 
     def status(self) -> Dict[str, Any]:
         """For the dashboard: mode, each desk's kill-rule progress, last votes, headlines collected (cached 60 s)."""
@@ -679,18 +741,21 @@ class AIDeskRunner:
         now = datetime.now(timezone.utc)
         if cached is not None and t and (now - t).total_seconds() < 60:
             return {**cached, "last": self._last_votes()}
-        started = self.started()
         desks = {}
-        for desk, agents in self.desks.items():
-            desks[desk] = {"key": self.key(desk), "agents": [a.upper() for a in agents],
-                           "kill_rule": kill_rule(paper_results(self.events_path, self.key(desk)), started, now)}
         n_head = 0
-        hp = os.path.join(self.state_dir, "ai_desk_headlines.jsonl")
-        if os.path.exists(hp):
-            with open(hp, encoding="utf-8") as f:
-                n_head = sum(1 for _ in f)
-        out = {"mode": self.cfg.mode, "symbol": self.cfg.symbol, "desks": desks, "headlines_logged": n_head,
-               "headlines_pending": len(self.headlines.pending) if self.headlines else 0,
+        for sym in self.symbols:
+            started = self.started(sym)
+            for desk, agents in self.desks.items():
+                desks[f"{sym} {desk}"] = {"symbol": sym, "desk": desk, "key": self.key(sym, desk),
+                                          "agents": [a.upper() for a in agents],
+                                          "kill_rule": kill_rule(paper_results(self.events_path, self.key(sym, desk)),
+                                                                 started, now)}
+            hp = self.headline_path(sym)
+            if os.path.exists(hp):
+                with open(hp, encoding="utf-8") as f:
+                    n_head += sum(1 for _ in f)
+        out = {"mode": self.cfg.mode, "symbols": list(self.symbols), "desks": desks, "headlines_logged": n_head,
+               "headlines_pending": sum(len(r.pending) for r in self.headlines.values()) if self.headlines else 0,
                "rule": f"After {KILL_DAYS} trading days: below {KILL_MIN_R:+.2f}R per trade or t below {KILL_MIN_T} "
                        "= switch off for good, no tuning"}
         self._status_cache = (now, out)

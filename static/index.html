@@ -43,7 +43,7 @@
   .ev .t { color:var(--text-3); flex:none; }
   .ev .k { flex:none; min-width:4.5rem; font-weight:700; text-transform:uppercase; }
   .k-order,.k-exit{color:var(--green)} .k-error,.k-kill,.k-refused{color:var(--red)}
-  .k-watch,.k-warn,.k-skip{color:var(--yellow)} .k-info{color:var(--blue)}
+  .k-watch,.k-warn,.k-skip,.k-paper,.k-paper_exit{color:var(--yellow)} .k-info{color:var(--blue)}
   .kv { display:grid; grid-template-columns:7.5rem minmax(0,1fr); gap:.6rem 1rem; font-size:.8125rem; }
   .kv span:nth-child(odd) { color:var(--text-3); }
   .kv span:nth-child(even) { text-align:right; }
@@ -381,7 +381,7 @@ async function refresh() {
   $('jobs').innerHTML = s.jobs.length ? s.jobs.map(j => `<tr><td class="mono">${esc(j.key)}</td>
       <td class="text-2 wrap" style="font-size:.75rem">SL ${j.params.sl_atr}×ATR · RR ${j.params.rr} · ${j.params.spread_frac >= 1 ? 'no filter' : 'spr ≤ ' + Math.round(j.params.spread_frac * 100) + '% SL'} · ${esc(j.params.session)}</td>
       <td class="num ${cls(j.test_avg_r)}">${j.test_avg_r == null ? '–' : signed(j.test_avg_r, 3)}</td>
-      <td>${j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td>
+      <td>${j.watch ? '<span class="badge badge-blue">watch only</span>' : j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td>
       ${(() => { const L = (s.live_stats || {})[j.key];
         return L && L.closed ? `<td class="num">${L.closed} · ${num(L.win_pct, 0)}% · <span class="${cls(L.avg_r)}">${signed(L.avg_r, 2)}R</span></td>`
           : `<td class="num text-3">${L && L.orders ? L.orders + ' open' : 'no trades yet'}</td>`; })()}

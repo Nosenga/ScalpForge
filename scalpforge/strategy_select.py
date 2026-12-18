@@ -33,6 +33,7 @@ ABOUT = {
     "donchian_break": ("Breakout", "Volatile moves: trades a close beyond the last 20 candles' high or low when ATR is above normal."),
     "rsi2_trend": ("Dip in a trend", "Strong trends: with the EMA200 trend, buys when RSI2 is under 10, sells when over 90."),
     "donchian_touch": ("Breakout, enter on touch", "Same as the breakout, but enters the moment price breaks the level instead of waiting for the candle to close. Demo experiment: earlier entries, more fake-outs, real fills slip."),
+    "ma_cross": ("MA crossover", "Trend starts: buys when EMA9 crosses above EMA21 (sells below), only in the direction of the EMA200 trend."),
     "london_orb": ("London open breakout", "Forex and gold at the London open: first break of the 06:00-06:59 UTC range, once a day."),
 }
 
@@ -43,7 +44,7 @@ def parse(key: str):
     if len(parts) != 3:
         return None
     name, sym, tf = parts[0].strip(), parts[1].strip().upper(), parts[2].strip().upper()
-    if (name not in STRATEGIES and name not in LIVE_ONLY) or tf not in TIMEFRAMES or not sym.isalnum() or len(sym) > 20:
+    if (name not in STRATEGIES and name not in LIVE_ONLY) or tf not in TIMEFRAMES or not sym.replace(".", "").isalnum() or len(sym) > 20:
         return None
     return name, sym, tf
 
@@ -80,12 +81,32 @@ def load(s: Settings) -> tuple:
     return list(s.strategies), ".env"
 
 
-def save(keys: list) -> None:
+MAX_WATCH = 60
+
+
+def load_watch() -> list:
+    """Watch-only jobs: they log and paper-trade their signals but never send an order.
+    Any symbol MT5 offers is fine here (ALLOWED_SYMBOLS only limits real orders)."""
+    if not os.path.exists(PATH):
+        return []
+    try:
+        with open(PATH, encoding="utf-8") as f:
+            saved = json.load(f)
+        keys = [":".join(p) for p in map(parse, saved.get("watch", [])) if p]
+        return list(dict.fromkeys(keys))[:MAX_WATCH]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def save(keys: list, watch=None) -> None:
+    """Save the trading list; the watch-only list is kept unless a new one is given."""
     os.makedirs(STATE_DIR, exist_ok=True)
     with _lock:
+        if watch is None:
+            watch = load_watch()
         tmp = PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"strategies": keys}, f, indent=2)
+            json.dump({"strategies": keys, "watch": watch}, f, indent=2)
         os.replace(tmp, PATH)
 
 

@@ -195,6 +195,7 @@ All in `scalpforge/strategies.py`.
 | `donchian_break` | Close beyond the 20-candle high/low while ATR is above its median |
 | `rsi2_trend` | With the EMA200 trend, buy RSI2 < 10, sell RSI2 > 90 |
 | `london_orb` | Break of the 06:00 UTC hour's range between 07:00 and 10:00, once a day |
+| `ma_cross` | EMA9 crosses EMA21, only in the EMA200 trend direction (added 2026-12-18; lost or broke even on every symbol in the held-out test) |
 
 Stops are ATR-based, targets a multiple of the stop. Trades still open after 60 candles (M1) or 36 candles (M5) are closed, as in the backtest. The same code drives the backtest and the live bot.
 

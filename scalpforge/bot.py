@@ -18,6 +18,7 @@ Every POLL_SECONDS, for each entry in STRATEGIES ("strategy:SYMBOL:TF"):
    are sent to Telegram when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
 """
 
+import ast
 import csv
 import json
 import os
@@ -43,15 +44,25 @@ def _now():
 
 def backtest_params() -> dict:
     """{"strategy:SYMBOL:TF": {"params":..., "candidate": bool, "test_avg_r":...}} from the last research run."""
-    path = os.path.join(REPORTS_DIR, "backtest.csv")
     out = {}
-    if not os.path.exists(path):
-        return out
-    with open(path, encoding="utf-8") as f:
-        for r in csv.DictReader(f):
-            out[f"{r['strategy']}:{r['symbol']}:{r['tf']}"] = {
-                "params": json.loads(r["params"]), "candidate": r["candidate"] == "True",
-                "test_avg_r": float(r["test_avg_r"]), "test_trades": int(r["test_trades"])}
+    # backtest_indices.csv: indices, index futures and commodities (2026-12-18), watch-only
+    for name in ("backtest_indices.csv", "backtest.csv"):
+        path = os.path.join(REPORTS_DIR, name)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                try:
+                    params = json.loads(r["params"])
+                except ValueError:
+                    try:
+                        params = ast.literal_eval(r["params"])      # written as a Python dict
+                    except (ValueError, SyntaxError):
+                        continue
+                out[f"{r['strategy']}:{r['symbol'].upper()}:{r['tf']}"] = {
+                    "params": params,
+                    "candidate": r["candidate"] == "True", "test_avg_r": float(r["test_avg_r"]),
+                    "test_trades": int(r["test_trades"]), "test_win_pct": float(r.get("test_win_pct") or 0)}
     return out
 
 
@@ -83,8 +94,9 @@ class Bot:
     def _load_jobs(self):
         bt = backtest_params()
         keys, self.strategy_source = ss.load(self.settings)
+        watch = [k for k in ss.load_watch() if k not in keys]
         jobs = []
-        for key in keys:
+        for key in keys + watch:
             parts = key.split(":")
             if len(parts) != 3 or parts[0] not in {**STRATEGIES, **LIVE_ONLY} or parts[2].upper() not in TF_MINUTES:
                 self.log("error", f"Ignored bad STRATEGIES entry '{key}' (use strategy:SYMBOL:M1|M5)")
@@ -98,9 +110,14 @@ class Bot:
             jobs.append({"key": k, "strategy": name, "symbol": sym, "tf": tf,
                               "params": info.get("params", dict(DEFAULT)),
                               "candidate": info.get("candidate", False),
-                              "test_avg_r": info.get("test_avg_r"), "test_trades": info.get("test_trades")})
+                              "test_avg_r": info.get("test_avg_r"), "test_trades": info.get("test_trades"),
+                              "test_win_pct": info.get("test_win_pct"), "watch": key in watch})
+            if key in watch:
+                continue                 # one summary line below instead of a warning per job
             if not info.get("candidate"):
                 self.log("warn", f"{k} did NOT pass the held-out backtest; on a demo account this is a forward test only")
+        if watch:
+            self.log("info", f"{len(watch)} watch-only job(s): signals are paper-traded and logged, no orders sent")
         self.jobs = jobs                 # swapped in one step; the loop keeps iterating its old list safely
 
     def set_strategies(self, keys):
@@ -207,8 +224,18 @@ class Bot:
                 self.kill(f"Daily loss stop ({loss:.2f}% >= {s.max_daily_loss_pct}%)")
         self._watch_closes(acc)
         self._time_exits()
+        self._rates_cache = {}           # many jobs share a symbol: fetch each symbol/timeframe once per pass
+        self._paper_check()
         for job in self.jobs:
-            self._run_job(job)
+            try:
+                self._run_job(job)
+            except Exception as e:  # noqa: BLE001
+                if not job.get("watch"):
+                    raise
+                msg = f"{job['key']} (watch-only): {e}"   # a bad watch symbol must not stop real jobs
+                if self.last_eval.get(job["key"], {}).get("result") != msg:
+                    self.log("error", msg)
+                self.last_eval[job["key"]] = {"candle": "-", "result": msg}
         self.last_check = _now()
 
     def _watch_closes(self, acc):
@@ -256,7 +283,7 @@ class Bot:
         return None
 
     SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
-             "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH"}
+             "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS"}
 
     @classmethod
     def _tag(cls, job):
@@ -266,6 +293,53 @@ class Bot:
         """'SF DTOUCH M5' -> 'donchian_touch:XAUUSD:M5' while that job runs, else the comment itself."""
         job = next((j for j in self.jobs if comment.startswith(self._tag(j))), None)
         return job["key"] if job else comment
+
+    def _rates(self, job):
+        cache = getattr(self, "_rates_cache", None)
+        key = (job["symbol"], job["tf"])
+        if cache is None:
+            return mt5_link.rates(job["symbol"], job["tf"], 400, self.settings)
+        if key not in cache:
+            cache[key] = mt5_link.rates(job["symbol"], job["tf"], 400, self.settings)
+        return cache[key]
+
+    # ------------------------------------------------------------ watch-only paper trades
+    def _paper_open(self, job, action, sl_dist, tp_dist, meta):
+        """Record a pretend trade at the live price; nothing is sent to MT5."""
+        paper = self.__dict__.setdefault("paper", {})
+        if job["key"] in paper:
+            return                       # one paper trade per job at a time, like the real bot
+        q = mt5_link.tick(job["symbol"], self.settings)
+        side = 1 if action == "BUY" else -1
+        entry = q["ask"] if side == 1 else q["bid"]
+        d = meta["digits"]
+        paper[job["key"]] = {"side": side, "entry": entry, "sl": entry - side * sl_dist,
+                             "tp": entry + side * tp_dist, "risk": sl_dist, "opened": _now(),
+                             "symbol": job["symbol"], "tf": job["tf"]}
+        self.log("paper", f"{job['key']} paper {action} @ {entry:.{d}f} SL {entry - side * sl_dist:.{d}f} "
+                          f"TP {entry + side * tp_dist:.{d}f} (watch-only, no order)", job=job["key"])
+
+    def _paper_check(self):
+        """Close paper trades on stop, target (checked each poll on the live bid/ask) or the time exit."""
+        paper = self.__dict__.get("paper") or {}
+        for key, t in list(paper.items()):
+            try:
+                q = mt5_link.tick(t["symbol"], self.settings)
+            except Exception:  # noqa: BLE001
+                continue
+            px = q["bid"] if t["side"] == 1 else q["ask"]          # the side you would close on
+            moved = (px - t["entry"]) * t["side"]
+            held = (_now() - t["opened"]).total_seconds() / 60
+            why = ("stop loss" if moved <= -t["risk"] else
+                   "take profit" if px * t["side"] >= t["tp"] * t["side"] else
+                   "time exit" if held >= MAX_HOLD[t["tf"]] * TF_MINUTES[t["tf"]] else None)
+            if why is None:
+                continue
+            # a real stop/target order fills at its level, so don't count the overshoot between polls
+            r = (-1.0 if why == "stop loss" else
+                 (t["tp"] - t["entry"]) * t["side"] / t["risk"] if why == "take profit" else moved / t["risk"])
+            del paper[key]
+            self.log("paper_exit", f"{key} paper trade closed ({why}): {r:+.2f}R", job=key, r=r)
 
     def live_stats(self) -> dict:
         """Per job, from the activity log: closed trades, wins, avg R and avg entry slippage."""
@@ -286,11 +360,11 @@ class Bot:
                 if not job:
                     continue
                 st = out.setdefault(job, {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0, "profit": 0.0, "slips": []})
-                if e.get("kind") == "order":
+                if e.get("kind") in ("order", "paper"):
                     st["orders"] += 1
                     if e.get("slip") is not None:
                         st["slips"].append(float(e["slip"]))
-                elif e.get("kind") == "exit" and e.get("r") is not None:
+                elif e.get("kind") in ("exit", "paper_exit") and e.get("r") is not None:
                     st["closed"] += 1
                     st["wins"] += float(e["r"]) > 0
                     st["sum_r"] += float(e["r"])
@@ -309,7 +383,7 @@ class Bot:
         if job["strategy"] in LIVE_ONLY:
             return self._run_touch(job)
         s = self.settings
-        df = mt5_link.rates(job["symbol"], job["tf"], 400, s).iloc[:-1]   # drop the forming candle
+        df = self._rates(job).iloc[:-1]   # drop the forming candle
         if len(df) < 250:
             return
         bar_time = df["time"].iloc[-1]
@@ -335,7 +409,7 @@ class Bot:
             return
         meta = mt5_link.symbol_meta(job["symbol"], s)
         p_win = None
-        if self.ml is not None:
+        if self.ml is not None and not job.get("watch"):    # model was never trained on watch symbols
             p_win = ml_filter.score(self.ml, df.reset_index(drop=True), meta["point"], job["symbol"],
                                     job["strategy"], int(sig["signal"]), float(sig["sl"]))
             if p_win < self.ml["threshold"]:
@@ -346,7 +420,7 @@ class Bot:
     def _run_touch(self, job):
         """Enter-on-touch breakout: checked every poll while the candle forms, at most once per candle."""
         s, p = self.settings, job["params"]
-        df = mt5_link.rates(job["symbol"], job["tf"], 400, s)
+        df = self._rates(job)
         if len(df) < 251:
             return
         forming = df["time"].iloc[-1]
@@ -396,6 +470,8 @@ class Bot:
         if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
             self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
             return
+        if job.get("watch"):
+            return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta)
         if not s.trading_enabled or kill_switch_on():
             self.log("watch", f"{job['key']} would {action} (SL {sig['sl']:.5g}, TP {tp_dist:.5g}); "
                               f"not sent: {'kill switch on' if kill_switch_on() else 'trading off'}")

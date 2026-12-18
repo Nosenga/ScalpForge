@@ -53,7 +53,7 @@ def test_saved_symbol_dropped_if_removed_from_allowed(tmp_state):
 
 def test_catalog_lists_every_strategy_with_scores():
     cat = ss.catalog(["rsi2_trend:BTCUSD:M5", "rsi2_trend:XMRUSD:M5"], S())
-    assert [c["name"] for c in cat] == ["ema_pullback", "bb_revert", "donchian_break", "rsi2_trend", "london_orb",
+    assert [c["name"] for c in cat] == ["ema_pullback", "bb_revert", "donchian_break", "rsi2_trend", "london_orb", "ma_cross",
                                      "donchian_touch"]
     rsi = next(c for c in cat if c["name"] == "rsi2_trend")
     keys = {c["key"]: c for c in rsi["combos"]}

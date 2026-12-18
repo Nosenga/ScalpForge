@@ -107,12 +107,22 @@ def london_orb(df):
     return sig.where(first, 0).astype(int), None
 
 
+def ma_cross(df):
+    """Moving-average crossover: EMA9 crosses above EMA21 buys, below sells, only with the EMA200 trend."""
+    c = df["close"]
+    f, s, t = ema(c, 9), ema(c, 21), ema(c, 200)
+    up = (f > s) & (f.shift() <= s.shift()) & (c > t)
+    dn = (f < s) & (f.shift() >= s.shift()) & (c < t)
+    return up.astype(int) - dn.astype(int), None
+
+
 STRATEGIES = {
     "ema_pullback": ema_pullback,
     "bb_revert": bb_revert,
     "donchian_break": donchian_break,
     "rsi2_trend": rsi2_trend,
     "london_orb": london_orb,
+    "ma_cross": ma_cross,            # added last so the ML filter's strategy ids don't shift
 }
 
 

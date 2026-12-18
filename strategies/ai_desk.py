@@ -1,0 +1,514 @@
+"""
+AI Desk: a multi-agent decision pipeline for ScalpForge (idea: Vembit's "AI Desk").
+
+Eight small "agents", each a plain function with one job, vote on every closed M5 candle:
+
+    SCAN     finds the setup: close within 0.3 x ATR(14) of the Asian-session high (BUY) or low (SELL)
+    CRAWLER  reads free RSS headlines from the last 6 hours and scores gold sentiment -1..+1 (does not vote)
+    SOCIAL   CRAWLER's score + a 12-candle momentum check: agrees = APPROVE, disagrees = VETO, neutral = ABSTAIN
+    VET      M15 EMA(20) slope in the trade's direction = APPROVE, else VETO
+    SIZE     lot = balance x risk% / stop value per lot, capped at MAX_LOT; VETO if even the minimum lot risks too much
+    RISK     scalpforge.risk_guard rules (DEMO only, 3 losing trades/day, daily loss, spread <= 25% of stop,
+             one position per symbol)
+    CHIEF    zero vetoes and at least 3 approvals -> go; every agent's verdict is logged to state/ai_desk_log.jsonl
+    FILLS    paper: a pretend trade through the bot's watch-only paper book; demo: mt5_link.place_order
+             (which runs risk_guard again, so DEMO-only can't be bypassed)
+
+An agent that raises an exception counts as ABSTAIN (a broken agent never blocks or forces a trade).
+Agents can be switched off one by one (AI_DESK_AGENTS), so each one's contribution can be measured.
+
+HONEST STATUS (2026-12-18): SCAN + VET + RISK was backtested on gold M5 with full costs and walk-forward
+(reports/ai_desk.md, reports/scripts/ai_desk_backtest.py). Read it before switching this on. News sentiment
+(CRAWLER/SOCIAL) can't be backtested: there is no free archive of timestamped headlines, so its value is only
+measurable forward, from the log.
+
+Settings (.env), everything off by default:
+    AI_DESK_MODE=off            off | paper (log + pretend trades, no orders) | demo (real orders, DEMO account only)
+    AI_DESK_SYMBOL=XAUUSD
+    AI_DESK_AGENTS=scan,crawler,social,vet,size,risk     drop a name to switch that agent off (it then abstains)
+    AI_DESK_RISK_PERCENT=1.0    SIZE: risk per trade, % of balance
+    AI_DESK_MAX_RISK_PERCENT=3.0  SIZE (demo mode): VETO if the broker's minimum lot would risk more than this
+    AI_DESK_PAPER_MAX_RISK_PERCENT=100  same, in paper mode. Gold's Asian-range stops are ~$22 (median), so
+                                0.01 lot risks ~R400 = ~24% of a R1,650 account: at 3% SIZE would veto every
+                                trade. Paper mode therefore measures the SIGNAL; the log still shows the real risk %.
+    AI_DESK_STOP=mid            mid (middle of the Asian range) | atr (1.5 x ATR)
+    AI_DESK_RR=3.0              target = RR x stop
+    AI_DESK_FEEDS=...           comma-separated RSS URLs (default: investingLive, ex-ForexLive, and FXStreet)
+    AI_DESK_LLM=off             off | gemini | groq: optional free LLM scores headlines instead of keywords
+    AI_DESK_LLM_KEY=            your free API key (never commit it)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Callable, Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+
+APPROVE, VETO, ABSTAIN = "APPROVE", "VETO", "ABSTAIN"
+TAG = "SF AIDESK M5"                     # MT5 order comment (the bot's 3-hour M5 time exit applies to it)
+JOB_KEY = "ai_desk:{sym}:M5"
+ALL_AGENTS = ("scan", "crawler", "social", "vet", "size", "risk")
+DEFAULT_FEEDS = ("https://rss.investinglive.com", "https://www.fxstreet.com/rss/news")
+NY_WINDOW = (3 * 60, 11 * 60)            # trade 03:00-11:00 New York time (London + early New York)
+ASIA = (19 * 60, 3 * 60)                 # Asian range 19:00-03:00 New York time
+MIN_ASIA_BARS = 48
+
+
+@dataclass
+class AgentResult:
+    """One agent's vote. verdict is APPROVE, VETO or ABSTAIN; data carries numbers for the next agents."""
+    agent: str
+    verdict: str
+    reason: str
+    data: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DeskConfig:
+    mode: str = "off"
+    symbol: str = "XAUUSD"
+    agents: tuple = ALL_AGENTS
+    near_atr: float = 0.3
+    stop: str = "mid"
+    stop_atr: float = 1.5
+    rr: float = 3.0
+    risk_percent: float = 1.0
+    max_risk_percent: float = 3.0
+    paper_max_risk_percent: float = 100.0
+    feeds: tuple = DEFAULT_FEEDS
+    news_hours: float = 6.0
+    llm: str = "off"
+    llm_key: str = field(default="", repr=False)
+
+    @classmethod
+    def from_env(cls) -> "DeskConfig":
+        g = os.getenv
+        mode = g("AI_DESK_MODE", "off").strip().lower()
+        agents = tuple(a.strip().lower() for a in g("AI_DESK_AGENTS", ",".join(ALL_AGENTS)).split(",") if a.strip())
+        feeds = tuple(u.strip() for u in g("AI_DESK_FEEDS", ",".join(DEFAULT_FEEDS)).split(",") if u.strip())
+        return cls(mode=mode if mode in ("off", "paper", "demo") else "off",
+                   symbol=g("AI_DESK_SYMBOL", "XAUUSD").strip().upper(), agents=agents,
+                   stop=g("AI_DESK_STOP", "mid").strip().lower(), rr=float(g("AI_DESK_RR", "3.0")),
+                   risk_percent=float(g("AI_DESK_RISK_PERCENT", "1.0")),
+                   max_risk_percent=float(g("AI_DESK_MAX_RISK_PERCENT", "3.0")),
+                   paper_max_risk_percent=float(g("AI_DESK_PAPER_MAX_RISK_PERCENT", "100")), feeds=feeds,
+                   llm=g("AI_DESK_LLM", "off").strip().lower(), llm_key=g("AI_DESK_LLM_KEY", "").strip())
+
+
+# ------------------------------------------------------------------ indicators
+def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
+    """Wilder-style ATR from high/low/close."""
+    pc = df["close"].shift()
+    tr = pd.concat([df["high"] - df["low"], (df["high"] - pc).abs(), (df["low"] - pc).abs()], axis=1).max(axis=1)
+    return tr.ewm(alpha=1 / n, adjust=False).mean()
+
+
+def _ny_minutes(t: pd.Timestamp) -> int:
+    from zoneinfo import ZoneInfo
+    ny = pd.Timestamp(t).tz_localize("UTC").tz_convert(ZoneInfo("America/New_York"))
+    return ny.hour * 60 + ny.minute
+
+
+def asian_range(m5: pd.DataFrame) -> Optional[Dict[str, float]]:
+    """High/low of the latest Asian session (19:00-03:00 New York) that has ended before the last candle.
+
+    m5: CLOSED candles, oldest first, UTC 'time'. Returns None if that session has fewer than 48 candles."""
+    from zoneinfo import ZoneInfo
+    ny = m5["time"].dt.tz_localize("UTC").dt.tz_convert(ZoneInfo("America/New_York"))
+    mins = ny.dt.hour * 60 + ny.dt.minute
+    day = ny.dt.tz_localize(None).dt.normalize()
+    sess = day.where(mins < ASIA[0], day + pd.Timedelta(days=1))
+    last_mins, last_sess = int(mins.iloc[-1]), sess.iloc[-1]
+    if last_mins >= ASIA[0] or last_mins < ASIA[1]:
+        return None                                    # still inside the Asian session
+    rows = m5[(sess == last_sess) & ((mins >= ASIA[0]) | (mins < ASIA[1]))]
+    if len(rows) < MIN_ASIA_BARS:
+        return None
+    return {"high": float(rows["high"].max()), "low": float(rows["low"].min()), "bars": int(len(rows))}
+
+
+# ------------------------------------------------------------------ agents
+def scan_agent(m5: pd.DataFrame, cfg: DeskConfig) -> AgentResult:
+    """SCAN: BUY if the last close is within near_atr x ATR(14) of the Asian high, SELL if near the low.
+
+    Only between 03:00 and 11:00 New York time. Also proposes the stop (mid-range or 1.5 ATR) and target."""
+    if len(m5) < 60:
+        return AgentResult("scan", ABSTAIN, f"only {len(m5)} candles")
+    m = _ny_minutes(m5["time"].iloc[-1])
+    if not (NY_WINDOW[0] <= m < NY_WINDOW[1]):
+        return AgentResult("scan", ABSTAIN, "outside 03:00-11:00 New York", {"direction": None})
+    rng = asian_range(m5)
+    if rng is None:
+        return AgentResult("scan", ABSTAIN, "no complete Asian range", {"direction": None})
+    a = float(atr(m5).iloc[-1])
+    c = float(m5["close"].iloc[-1])
+    H, L = rng["high"], rng["low"]
+    dh, dl = abs(c - H), abs(c - L)
+    near = cfg.near_atr * a
+    direction = "BUY" if dh <= near and dh <= dl else "SELL" if dl <= near else None
+    if direction is None:
+        return AgentResult("scan", ABSTAIN, f"close {c:.2f} not within {near:.2f} of Asia {L:.2f}-{H:.2f}",
+                           {"direction": None})
+    side = 1 if direction == "BUY" else -1
+    stop = (c - (H + L) / 2) * side if cfg.stop == "mid" else cfg.stop_atr * a
+    if stop <= 0.5 * a:
+        stop = max(stop, 0.5 * a)                      # never a stop tighter than half an ATR
+    return AgentResult("scan", APPROVE,
+                       f"{direction}: close {c:.2f} is {min(dh, dl):.2f} from Asia {'high' if side == 1 else 'low'} "
+                       f"({H:.2f}/{L:.2f}), ATR {a:.2f}",
+                       {"direction": direction, "close": c, "atr": a, "asia_high": H, "asia_low": L,
+                        "stop_distance": round(stop, 4), "target_distance": round(cfg.rr * stop, 4)})
+
+
+BULL_WORDS = ("rate cut", "cuts rates", "dovish", "safe haven", "safe-haven", "weaker dollar", "dollar falls",
+              "dollar slips", "dollar weakens", "usd falls", "usd weaker", "yields fall", "yields drop", "geopolitic",
+              "war", "attack", "missile", "recession", "gold rises", "gold rallies", "gold higher", "gold jumps",
+              "gold climbs", "record high", "soft data", "jobless claims rise", "unemployment rises", "easing")
+BEAR_WORDS = ("rate hike", "hikes rates", "hawkish", "stronger dollar", "dollar rises", "dollar gains",
+              "dollar firms", "usd higher", "usd stronger", "yields rise", "yields climb", "yields jump", "risk-on",
+              "ceasefire", "gold falls", "gold drops", "gold lower", "gold slips", "gold slides", "hot inflation",
+              "strong jobs", "beats expectations", "tightening")
+RELEVANT = re.compile(r"gold|xau|bullion|fed\b|fomc|powell|dollar|usd|yield|treasur|inflation|cpi|pce|payroll|nfp|"
+                      r"rate|geopolit|war\b|tariff", re.I)
+
+
+def fetch_headlines(feeds: tuple, hours: float, now: Optional[datetime] = None,
+                    opener: Callable[[str], bytes] = None) -> List[Dict[str, Any]]:
+    """Titles from RSS/Atom feeds published in the last `hours`. A feed that fails is skipped."""
+    now = now or datetime.now(timezone.utc)
+    opener = opener or (lambda u: urllib.request.urlopen(
+        urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 ScalpForge"}), timeout=8).read())
+    out = []
+    for url in feeds:
+        try:
+            root = ET.fromstring(opener(url))
+        except Exception:  # noqa: BLE001  (offline, blocked, bad XML)
+            continue
+        for item in root.iter():
+            if item.tag.split("}")[-1] not in ("item", "entry"):
+                continue
+            kids = {c.tag.split("}")[-1]: (c.text or "") for c in item}
+            title = kids.get("title", "").strip()
+            stamp = kids.get("pubDate") or kids.get("published") or kids.get("updated") or ""
+            try:
+                t = parsedate_to_datetime(stamp) if "," in stamp else datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                continue
+            if title and now - timedelta(hours=hours) <= t <= now + timedelta(minutes=5):
+                out.append({"title": title, "time": t.isoformat(), "source": url})
+    return out
+
+
+def keyword_sentiment(titles: List[str]) -> Optional[Dict[str, Any]]:
+    """Gold sentiment from keywords: (bull - bear) / (bull + bear). None when no relevant headline has a keyword."""
+    bull = bear = used = 0
+    for t in titles:
+        if not RELEVANT.search(t):
+            continue
+        low = t.lower()
+        b, s = sum(w in low for w in BULL_WORDS), sum(w in low for w in BEAR_WORDS)
+        if b or s:
+            used += 1
+            bull, bear = bull + b, bear + s
+    if bull + bear == 0:
+        return None
+    return {"score": round((bull - bear) / (bull + bear), 3), "bull": bull, "bear": bear, "headlines": used}
+
+
+def llm_sentiment(titles: List[str], cfg: DeskConfig, poster: Callable = None) -> Optional[Dict[str, Any]]:
+    """Optional: ask a free LLM (Gemini or Groq free tier) for one gold-sentiment number -1..+1. None on any failure."""
+    if cfg.llm not in ("gemini", "groq") or not cfg.llm_key or not titles:
+        return None
+    prompt = ("Rate the combined effect of these headlines on the gold price over the next few hours, "
+              "as ONE number from -1 (very bearish) to 1 (very bullish), 0 if unrelated. Reply with the number only.\n- "
+              + "\n- ".join(titles[:40]))
+    if cfg.llm == "gemini":
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key="
+               + cfg.llm_key)
+        body, headers = {"contents": [{"parts": [{"text": prompt}]}]}, {}
+        pick = lambda j: j["candidates"][0]["content"]["parts"][0]["text"]  # noqa: E731
+    else:
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        body = {"model": "llama-3.1-8b-instant", "messages": [{"role": "user", "content": prompt}], "temperature": 0}
+        headers = {"Authorization": f"Bearer {cfg.llm_key}"}
+        pick = lambda j: j["choices"][0]["message"]["content"]  # noqa: E731
+    poster = poster or (lambda u, b, h: json.loads(urllib.request.urlopen(urllib.request.Request(
+        u, data=json.dumps(b).encode(), headers={"Content-Type": "application/json", **h}), timeout=15).read()))
+    try:
+        m = re.search(r"-?\d+(\.\d+)?", pick(poster(url, body, headers)))
+        return {"score": max(-1.0, min(1.0, float(m.group()))), "headlines": len(titles), "llm": cfg.llm} if m else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def crawler_agent(cfg: DeskConfig, headlines: Optional[List[Dict[str, Any]]] = None,
+                  now: Optional[datetime] = None) -> AgentResult:
+    """CRAWLER: news sentiment for gold from the last 6 hours of free RSS headlines. Informational: always ABSTAIN.
+
+    data['sentiment'] is -1..+1, or None when there is no relevant news (SOCIAL then abstains)."""
+    if headlines is None:
+        headlines = fetch_headlines(cfg.feeds, cfg.news_hours, now)
+    titles = [h["title"] for h in headlines]
+    res = llm_sentiment(titles, cfg) or keyword_sentiment(titles)
+    if res is None:
+        return AgentResult("crawler", ABSTAIN, f"{len(titles)} headlines, none relevant to gold",
+                           {"sentiment": None, "count": len(titles)})
+    return AgentResult("crawler", ABSTAIN,
+                       f"sentiment {res['score']:+.2f} from {res.get('headlines', 0)} headline(s)"
+                       + (f" via {res['llm']}" if res.get("llm") else " (keywords)"),
+                       {"sentiment": res["score"], "count": len(titles), **{k: v for k, v in res.items() if k != "score"}})
+
+
+def social_agent(direction: Optional[str], sentiment: Optional[float], m5: pd.DataFrame,
+                 neutral: float = 0.2, lookback: int = 12) -> AgentResult:
+    """SOCIAL: 0.75 x news sentiment + 0.25 x momentum sign (close vs 12 candles ago).
+
+    Same sign as SCAN's direction -> APPROVE, opposite -> VETO, |combined| < 0.2 or no news -> ABSTAIN."""
+    if direction is None:
+        return AgentResult("social", ABSTAIN, "no setup")
+    if sentiment is None:
+        return AgentResult("social", ABSTAIN, "no relevant news")
+    mom = float(np.sign(m5["close"].iloc[-1] - m5["close"].iloc[-1 - lookback])) if len(m5) > lookback else 0.0
+    combined = 0.75 * float(sentiment) + 0.25 * mom
+    data = {"sentiment": sentiment, "momentum": mom, "combined": round(combined, 3)}
+    if abs(combined) < neutral:
+        return AgentResult("social", ABSTAIN, f"neutral ({combined:+.2f})", data)
+    side = 1 if direction == "BUY" else -1
+    if np.sign(combined) == side:
+        return AgentResult("social", APPROVE, f"news+momentum {combined:+.2f} agree with {direction}", data)
+    return AgentResult("social", VETO, f"news+momentum {combined:+.2f} disagree with {direction}", data)
+
+
+def m15_from_m5(m5: pd.DataFrame) -> pd.DataFrame:
+    """Closed M15 candles built from M5 (a 15-minute candle counts only once its 3rd M5 candle has closed)."""
+    g = m5.set_index("time").resample("15min", label="left", closed="left")
+    m15 = pd.DataFrame({"close": g["close"].last(), "n": g["close"].count()}).dropna()
+    last = m15.index[-1] if len(m15) else None
+    if last is not None and m5["time"].iloc[-1] < last + pd.Timedelta(minutes=10):
+        m15 = m15.iloc[:-1]                            # the newest 15-minute candle is still forming
+    return m15.reset_index()
+
+
+def vet_agent(direction: Optional[str], m15: pd.DataFrame, n: int = 20) -> AgentResult:
+    """VET: the M15 EMA(20) must slope the trade's way (last value vs the one before)."""
+    if direction is None:
+        return AgentResult("vet", ABSTAIN, "no setup")
+    if len(m15) < n + 2:
+        return AgentResult("vet", ABSTAIN, f"only {len(m15)} M15 candles")
+    e = m15["close"].ewm(span=n, adjust=False).mean()
+    slope = float(e.iloc[-1] - e.iloc[-2])
+    ok = slope > 0 if direction == "BUY" else slope < 0
+    return AgentResult("vet", APPROVE if ok else VETO,
+                       f"M15 EMA20 slope {slope:+.3f} {'matches' if ok else 'is against'} {direction}",
+                       {"slope": slope})
+
+
+def size_agent(stop_distance: Optional[float], balance: float, meta: Dict[str, float], max_lot: float,
+               risk_percent: float = 1.0, max_risk_percent: float = 3.0) -> AgentResult:
+    """SIZE: lot = balance x risk% / (stop distance x value of 1.0 price move per lot), rounded down to the
+    volume step and capped at MAX_LOT. If the broker's minimum lot would risk more than max_risk_percent: VETO."""
+    if not stop_distance or stop_distance <= 0:
+        return AgentResult("size", ABSTAIN, "no stop distance")
+    per_lot = stop_distance / meta["tick_size"] * meta["tick_value"]       # account currency lost at the stop, 1 lot
+    if per_lot <= 0 or balance <= 0:
+        return AgentResult("size", ABSTAIN, "no balance or tick value")
+    step, vmin = meta.get("volume_step", 0.01), meta.get("volume_min", 0.01)
+    raw = balance * risk_percent / 100 / per_lot
+    lot = min(np.floor(raw / step + 1e-9) * step, max_lot)
+    lot = round(max(lot, vmin), 2)
+    risk_pct = lot * per_lot / balance * 100
+    data = {"lot": lot, "raw_lot": round(raw, 4), "risk_percent": round(risk_pct, 2), "risk_money": round(lot * per_lot, 2)}
+    if risk_pct > max_risk_percent:
+        return AgentResult("size", VETO, f"minimum lot {lot} would risk {risk_pct:.1f}% (> {max_risk_percent}%)", data)
+    return AgentResult("size", APPROVE, f"{lot} lot risks {risk_pct:.2f}% ({lot * per_lot:.2f})", data)
+
+
+def risk_agent(direction: Optional[str], stop_distance: Optional[float], ctx: Dict[str, Any], settings,
+               paper: bool = False, check=None) -> AgentResult:
+    """RISK: scalpforge.risk_guard.check_order with live numbers (DEMO only, losing-trade limit, daily loss,
+    spread <= 25% of stop, one position per symbol). In paper mode the master switches (TRADING_ENABLED, kill
+    switch) are not checked, so the log shows what RISK would say about the trade itself."""
+    if direction is None or not stop_distance:
+        return AgentResult("risk", ABSTAIN, "no setup")
+    if check is None:
+        from scalpforge.risk_guard import check_order as check
+    q = ctx["tick"]
+    price = q["ask"] if direction == "BUY" else q["bid"]
+    sl = price - stop_distance if direction == "BUY" else price + stop_distance
+    s = replace(settings, trading_enabled=True) if paper else settings
+    open_pos = list(ctx.get("positions", [])) + list(ctx.get("paper_positions", []))
+    d = check(symbol=ctx["symbol"], action=direction, lot=ctx.get("lot", 0.01), price=price, stop_loss=sl,
+              spread_points=(q["ask"] - q["bid"]) / ctx["meta"]["point"], point=ctx["meta"]["point"],
+              account=ctx["account"], open_positions=open_pos, day_start_balance=ctx.get("day_start_balance", 0),
+              settings=s, kill_on=False if paper else None, tag=TAG,
+              losses_today=ctx.get("losses_today", 0))
+    return AgentResult("risk", APPROVE if d.allowed else VETO, d.reason, {"price": price, "sl": round(sl, 2)})
+
+
+def chief_agent(results: List[AgentResult], min_approvals: int = 3) -> AgentResult:
+    """CHIEF: go only with zero vetoes and at least `min_approvals` approvals."""
+    vetoes = [r for r in results if r.verdict == VETO]
+    approvals = [r for r in results if r.verdict == APPROVE]
+    if vetoes:
+        return AgentResult("chief", VETO, "vetoed by " + ", ".join(f"{r.agent} ({r.reason})" for r in vetoes))
+    if len(approvals) < min_approvals:
+        return AgentResult("chief", ABSTAIN, f"only {len(approvals)} approval(s), need {min_approvals}")
+    return AgentResult("chief", APPROVE, "approved by " + ", ".join(r.agent for r in approvals))
+
+
+def safe(agent: str, fn: Callable[..., AgentResult], *a, **kw) -> AgentResult:
+    """Run an agent; any exception becomes ABSTAIN with the error as the reason."""
+    try:
+        return fn(*a, **kw)
+    except Exception as e:  # noqa: BLE001
+        return AgentResult(agent, ABSTAIN, f"agent error: {type(e).__name__}: {e}")
+
+
+# ------------------------------------------------------------------ pipeline
+def run_pipeline(m5: pd.DataFrame, ctx: Dict[str, Any], cfg: DeskConfig, settings,
+                 headlines: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """One decision on the last CLOSED M5 candle. ctx: account, meta, tick, positions, day_start_balance,
+    losses_today (and paper_positions). Returns {"candle", "results", "chief", "order"}; places nothing."""
+    on = set(cfg.agents)
+    off = lambda name: AgentResult(name, ABSTAIN, "switched off")  # noqa: E731
+    scan = safe("scan", scan_agent, m5, cfg) if "scan" in on else off("scan")
+    direction = scan.data.get("direction") if scan.verdict == APPROVE else None
+    stop = scan.data.get("stop_distance")
+    results = [scan]
+    if direction is not None:            # nothing to vote on without a setup: skip the network call
+        crawler = safe("crawler", crawler_agent, cfg, headlines) if "crawler" in on else off("crawler")
+        results.append(crawler)
+        results.append(safe("social", social_agent, direction, crawler.data.get("sentiment"), m5)
+                       if "social" in on else off("social"))
+        results.append(safe("vet", lambda: vet_agent(direction, m15_from_m5(m5))) if "vet" in on else off("vet"))
+        size = (safe("size", size_agent, stop, float(ctx["account"].get("balance", 0)), ctx["meta"],
+                     settings.max_lot, cfg.risk_percent,
+                     cfg.max_risk_percent if cfg.mode == "demo" else cfg.paper_max_risk_percent)
+                if "size" in on else off("size"))
+        results.append(size)
+        ctx = {**ctx, "lot": size.data.get("lot", settings.lot)}
+        results.append(safe("risk", risk_agent, direction, stop, ctx, settings, cfg.mode != "demo")
+                       if "risk" in on else off("risk"))
+    chief = chief_agent(results) if direction else AgentResult("chief", ABSTAIN, "no setup")
+    order = None
+    if chief.verdict == APPROVE:
+        lot = next((r.data.get("lot") for r in results if r.agent == "size" and r.data.get("lot")), settings.lot)
+        order = {"symbol": cfg.symbol, "action": direction, "lot": lot, "sl_distance": stop,
+                 "tp_distance": scan.data["target_distance"]}
+    return {"candle": str(m5["time"].iloc[-1]), "results": results, "chief": chief, "order": order}
+
+
+def log_decision(decision: Dict[str, Any], path: str, mode: str, fill: Optional[Dict[str, Any]] = None) -> None:
+    """Append one JSON line: every agent's verdict + reason, CHIEF's call, and what FILLS did."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    row = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
+           "candle": decision["candle"], "agents": [asdict(r) for r in decision["results"]],
+           "chief": asdict(decision["chief"]), "order": decision["order"], "fill": fill}
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, default=str) + "\n")
+
+
+def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None) -> Dict[str, Any]:
+    """FILLS: paper -> a pretend trade in the bot's paper book (no order); demo -> mt5_link.place_order with the
+    stop and target as price distances from the live fill (risk_guard runs again inside, DEMO only)."""
+    if mode == "paper":
+        if bot is None:
+            return {"success": False, "reason": "paper mode needs the bot"}
+        job = {"key": JOB_KEY.format(sym=order["symbol"]), "strategy": "ai_desk", "symbol": order["symbol"], "tf": "M5"}
+        from scalpforge import mt5_link
+        bot._paper_open(job, order["action"], order["sl_distance"], order["tp_distance"],
+                        mt5_link.symbol_meta(order["symbol"], settings))
+        return {"success": True, "paper": True}
+    if mode == "demo":
+        if place is None:
+            from scalpforge.mt5_link import place_order as place
+        return place(order["symbol"], order["action"], order["lot"], order["sl_distance"], order["tp_distance"],
+                     settings, comment=TAG, controls=getattr(bot, "controls", None))
+    return {"success": False, "reason": f"mode {mode}: no order"}
+
+
+class AIDeskRunner:
+    """Called from the bot loop every poll; runs the pipeline once per newly closed M5 candle."""
+
+    def __init__(self, bot, cfg: Optional[DeskConfig] = None, log_path: Optional[str] = None):
+        from scalpforge.config import STATE_DIR
+        self.bot = bot
+        self.cfg = cfg or DeskConfig.from_env()
+        self.log_path = log_path or os.path.join(STATE_DIR, "ai_desk_log.jsonl")
+        self.last_candle = None
+        self.last = None
+
+    @property
+    def enabled(self) -> bool:
+        return self.cfg.mode in ("paper", "demo")
+
+    def tick(self) -> Optional[Dict[str, Any]]:
+        if not self.enabled:
+            return None
+        from scalpforge import mt5_link
+        s = self.bot.settings
+        m5 = mt5_link.rates(self.cfg.symbol, "M5", 400, s).iloc[:-1]       # drop the forming candle
+        if len(m5) == 0 or m5["time"].iloc[-1] == self.last_candle:
+            return None
+        self.last_candle = m5["time"].iloc[-1]
+        acc = mt5_link.account()
+        key = JOB_KEY.format(sym=self.cfg.symbol)
+        paper_open = [{"symbol": self.cfg.symbol, "comment": TAG}] if key in (self.bot.__dict__.get("paper") or {}) else []
+        ctx = {"symbol": self.cfg.symbol, "account": acc, "meta": mt5_link.symbol_meta(self.cfg.symbol, s),
+               "tick": mt5_link.tick(self.cfg.symbol, s), "positions": mt5_link.positions(s),
+               "paper_positions": paper_open, "day_start_balance": mt5_link.day_start_balance(acc, s),
+               "losses_today": mt5_link.losing_trades_today(s)}
+        decision = run_pipeline(m5.reset_index(drop=True), ctx, self.cfg, s)
+        fill = fills_agent(decision["order"], self.cfg.mode, s, self.bot) if decision["order"] else None
+        log_decision(decision, self.log_path, self.cfg.mode, fill)
+        self.last = decision
+        if decision["order"]:
+            self.bot.log("ai_desk", f"AI Desk {decision['chief'].reason}: {decision['order']['action']} "
+                                    f"{self.cfg.symbol} ({self.cfg.mode}) -> {fill}", job=key)
+        return decision
+
+
+# ------------------------------------------------------------------ manual test
+if __name__ == "__main__":
+    import pickle
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from scalpforge.config import ROOT, Settings
+
+    s = Settings.load()
+    cfg = DeskConfig.from_env()
+    try:                                                # live MT5 if it is open, else the cached candles
+        from scalpforge import mt5_link
+        mt5_link.configure(s)
+        data = mt5_link.rates(cfg.symbol, "M5", 2000, s).iloc[:-1].reset_index(drop=True)
+        meta, acc = mt5_link.symbol_meta(cfg.symbol, s), mt5_link.account()
+        print("Using live MT5 candles")
+    except Exception as e:  # noqa: BLE001
+        with open(os.path.join(ROOT, "state", "cache", f"{cfg.symbol}_M5.pkl"), "rb") as f:
+            data = pickle.load(f)[0].reset_index(drop=True)
+        meta = {"point": 0.01, "tick_size": 0.01, "tick_value": 1.0, "volume_step": 0.01, "volume_min": 0.01}
+        acc = {"trade_mode": "DEMO", "balance": 90.0, "equity": 90.0}
+        print(f"MT5 not available ({e}); using cached candles and a $90 demo account")
+    headlines = fetch_headlines(cfg.feeds, cfg.news_hours)
+    print(f"Headlines in the last {cfg.news_hours:g} h: {len(headlines)} (feeds: {', '.join(cfg.feeds)})")
+    # Walk the last 100 closed candles as if each had just closed (needs ~1 day of history before them).
+    for i in range(len(data) - 100, len(data)):
+        window = data.iloc[max(0, i - 399): i + 1].reset_index(drop=True)
+        c = float(window["close"].iloc[-1])
+        ctx = {"symbol": cfg.symbol, "account": acc, "meta": meta, "tick": {"bid": c, "ask": c + 0.34},
+               "positions": [], "day_start_balance": acc["balance"], "losses_today": 0}
+        d = run_pipeline(window, ctx, replace(cfg, mode="paper"), s, headlines=headlines)
+        if d["results"][0].verdict == APPROVE:
+            votes = " | ".join(f"{r.agent}:{r.verdict}" for r in d["results"])
+            print(f"{d['candle']}  {votes}  => CHIEF {d['chief'].verdict}: {d['chief'].reason}")
+    print("Done (nothing was sent to MT5).")

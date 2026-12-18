@@ -31,6 +31,7 @@ from . import ml_filter, mt5_link
 from . import notifier as tg
 from . import strategy_select as ss
 from .blues import TAG as BLUES_TAG, BluesRunner
+from strategies.ai_desk import AIDeskRunner
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
 from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES, signals, touch_levels, touch_signal
@@ -90,6 +91,7 @@ class Bot:
         self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
         self.blues = BluesRunner(self)    # Blues Chaser: own fast loop, off until switched on on the dashboard
+        self.ai_desk = AIDeskRunner(self)  # AI Desk: AI_DESK_MODE=off|paper|demo in .env (off by default)
         self._load_jobs()
         self._load_ml()
 
@@ -240,6 +242,14 @@ class Bot:
                 if self.last_eval.get(job["key"], {}).get("result") != msg:
                     self.log("error", msg)
                 self.last_eval[job["key"]] = {"candle": "-", "result": msg}
+        if self.ai_desk.enabled:
+            try:
+                self.ai_desk.tick()      # once per closed M5 candle; logs to state/ai_desk_log.jsonl
+            except Exception as e:  # noqa: BLE001  (the desk must never stop the other jobs)
+                msg = f"AI Desk: {e}"
+                if self.last_eval.get("ai_desk", {}).get("result") != msg:
+                    self.log("error", msg)
+                self.last_eval["ai_desk"] = {"candle": "-", "result": msg}
         self.last_check = _now()
 
     def _watch_closes(self, acc):
@@ -288,7 +298,7 @@ class Bot:
 
     SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
              "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS",
-             "ny_sweep": "NYSWEEP", "asia_range": "ASIA"}
+             "ny_sweep": "NYSWEEP", "asia_range": "ASIA", "ai_desk": "AIDESK"}
 
     @classmethod
     def _tag(cls, job):

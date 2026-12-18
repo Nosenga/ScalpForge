@@ -19,7 +19,7 @@ import os
 import threading
 
 from .config import REPORTS_DIR, STATE_DIR, Settings
-from .strategies import LIVE_ONLY, STRATEGIES
+from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES
 
 PATH = os.path.join(STATE_DIR, "strategies.json")
 TIMEFRAMES = ("M1", "M5")
@@ -33,6 +33,7 @@ ABOUT = {
     "donchian_break": ("Breakout", "Volatile moves: trades a close beyond the last 20 candles' high or low when ATR is above normal."),
     "rsi2_trend": ("Dip in a trend", "Strong trends: with the EMA200 trend, buys when RSI2 is under 10, sells when over 90."),
     "donchian_touch": ("Breakout, enter on touch", "Same as the breakout, but enters the moment price breaks the level instead of waiting for the candle to close. Demo experiment: earlier entries, more fake-outs, real fills slip."),
+    "ny_sweep": ("NY open sweep", "NAS100 at the New York open: price spikes past yesterday's or the pre-market high/low, then snaps back; trade the reversal (watch-only test)."),
     "ma_cross": ("MA crossover", "Trend starts: buys when EMA9 crosses above EMA21 (sells below), only in the direction of the EMA200 trend."),
     "london_orb": ("London open breakout", "Forex and gold at the London open: first break of the 06:00-06:59 UTC range, once a day."),
 }
@@ -44,7 +45,7 @@ def parse(key: str):
     if len(parts) != 3:
         return None
     name, sym, tf = parts[0].strip(), parts[1].strip().upper(), parts[2].strip().upper()
-    if (name not in STRATEGIES and name not in LIVE_ONLY) or tf not in TIMEFRAMES or not sym.replace(".", "").isalnum() or len(sym) > 20:
+    if (name not in STRATEGIES and name not in LIVE_ONLY and name not in EXTRA_STRATEGIES) or tf not in TIMEFRAMES or not sym.replace(".", "").isalnum() or len(sym) > 20:
         return None
     return name, sym, tf
 

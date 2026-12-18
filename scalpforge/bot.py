@@ -33,7 +33,7 @@ from . import strategy_select as ss
 from .blues import TAG as BLUES_TAG, BluesRunner
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
-from .strategies import LIVE_ONLY, STRATEGIES, signals, touch_levels, touch_signal
+from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES, signals, touch_levels, touch_signal
 
 TF_MINUTES = {"M1": 1, "M5": 5}
 
@@ -64,6 +64,9 @@ def backtest_params() -> dict:
                     "candidate": r["candidate"] == "True", "test_avg_r": float(r["test_avg_r"]),
                     "test_trades": int(r["test_trades"]), "test_win_pct": float(r.get("test_win_pct") or 0)}
     return out
+
+
+CANDLES = 700       # enough for EMA200 and for ny_sweep's previous New York day on M5
 
 
 class Bot:
@@ -98,7 +101,7 @@ class Bot:
         jobs = []
         for key in keys + watch:
             parts = key.split(":")
-            if len(parts) != 3 or parts[0] not in {**STRATEGIES, **LIVE_ONLY} or parts[2].upper() not in TF_MINUTES:
+            if len(parts) != 3 or parts[0] not in {**STRATEGIES, **LIVE_ONLY, **EXTRA_STRATEGIES} or parts[2].upper() not in TF_MINUTES:
                 self.log("error", f"Ignored bad STRATEGIES entry '{key}' (use strategy:SYMBOL:M1|M5)")
                 continue
             name, sym, tf = parts[0], parts[1].upper(), parts[2].upper()
@@ -284,7 +287,8 @@ class Bot:
         return None
 
     SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
-             "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS"}
+             "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS",
+             "ny_sweep": "NYSWEEP"}
 
     @classmethod
     def _tag(cls, job):
@@ -299,9 +303,9 @@ class Bot:
         cache = getattr(self, "_rates_cache", None)
         key = (job["symbol"], job["tf"])
         if cache is None:
-            return mt5_link.rates(job["symbol"], job["tf"], 400, self.settings)
+            return mt5_link.rates(job["symbol"], job["tf"], CANDLES, self.settings)
         if key not in cache:
-            cache[key] = mt5_link.rates(job["symbol"], job["tf"], 400, self.settings)
+            cache[key] = mt5_link.rates(job["symbol"], job["tf"], CANDLES, self.settings)
         return cache[key]
 
     # ------------------------------------------------------------ watch-only paper trades

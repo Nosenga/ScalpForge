@@ -116,6 +116,79 @@ def ma_cross(df):
     return up.astype(int) - dn.astype(int), None
 
 
+SWEEP_WINDOWS = {"open": [(9 * 60 + 30, 11 * 60)], "power": [(14 * 60, 16 * 60)],
+                 "both": [(9 * 60 + 30, 11 * 60), (14 * 60, 16 * 60)]}
+
+
+def sweep_signals(df, levels="both", window="open", lookback=5, wait=6):
+    """New York session liquidity sweep (tested on NAS100, reports/audit_2026-12-18.md).
+
+    In the window (New York time), price spikes past the previous broker day's high/low
+    ("pdhl") and/or the 04:00-09:30 pre-market high/low ("pre"), then within `wait`
+    candles a candle closes back inside the level AND beyond the extreme of the
+    `lookback` candles before the spike: enter the other way. Stop: beyond the spike's
+    extreme + 0.1 ATR (structural, returned as a price distance). One trade per side per day.
+    Returns (signal, stop distance) Series.
+    """
+    from zoneinfo import ZoneInfo
+    ny = df["time"].dt.tz_localize("UTC").dt.tz_convert(ZoneInfo("America/New_York"))
+    mins = (ny.dt.hour * 60 + ny.dt.minute).to_numpy()
+    date = ny.dt.tz_localize(None).dt.normalize().to_numpy()
+    bday = (ny + pd.Timedelta(hours=7)).dt.tz_localize(None).dt.normalize().to_numpy()   # 17:00 NY day
+    dh, dl = df.groupby(bday)["high"].max(), df.groupby(bday)["low"].min()
+    prev_h = dict(zip(dh.index[1:], dh.to_numpy()[:-1]))
+    prev_l = dict(zip(dl.index[1:], dl.to_numpy()[:-1]))
+    pdh = np.array([prev_h.get(b, np.nan) for b in bday])
+    pdl = np.array([prev_l.get(b, np.nan) for b in bday])
+    pre = (mins >= 4 * 60) & (mins < 9 * 60 + 30)
+    preh = df["high"].where(pre).groupby(date).transform("max").to_numpy()
+    prel = df["low"].where(pre).groupby(date).transform("min").to_numpy()
+    a = atr(df).to_numpy()
+    h, l, c = df["high"].to_numpy(), df["low"].to_numpy(), df["close"].to_numpy()
+    n = len(df)
+    inwin = np.zeros(n, bool)
+    for x, y in SWEEP_WINDOWS[window]:
+        inwin |= (mins >= x) & (mins < y)
+    ups = ([pdh] if levels in ("pdhl", "both") else []) + ([preh] if levels in ("pre", "both") else [])
+    dns = ([pdl] if levels in ("pdhl", "both") else []) + ([prel] if levels in ("pre", "both") else [])
+    sig = np.zeros(n, int)
+    sl = np.full(n, np.nan)
+    done = set()
+    for i in np.flatnonzero(inwin):
+        if i < lookback + 1 or not np.isfinite(a[i]):
+            continue
+        for lv_list, side in ((ups, -1), (dns, 1)):
+            if (date[i], side) in done:
+                continue
+            for lv in lv_list:
+                L = lv[i]
+                if not np.isfinite(L):
+                    continue
+                spiked = (h[i] > L >= h[i - 1]) if side == -1 else (l[i] < L <= l[i - 1])
+                if not spiked:
+                    continue
+                ref = l[i - lookback:i].min() if side == -1 else h[i - lookback:i].max()
+                for k in range(i, min(n, i + wait)):
+                    if not inwin[k] or date[k] != date[i]:
+                        break
+                    if (side == -1 and c[k] < L and c[k] < ref) or (side == 1 and c[k] > L and c[k] > ref):
+                        ext = (h[i:k + 1].max() + 0.1 * a[k]) if side == -1 else (l[i:k + 1].min() - 0.1 * a[k])
+                        d = (ext - c[k]) * -side
+                        if d > 0:
+                            sig[k], sl[k] = side, d
+                            done.add((date[i], side))
+                        break
+                if (date[i], side) in done:
+                    break
+    return pd.Series(sig, index=df.index), pd.Series(sl, index=df.index)
+
+
+def ny_sweep(df):
+    """NY open sweep with the settings the latest walk-forward window picked on NAS100 M5."""
+    sig, stop = sweep_signals(df, levels="both", window="open", lookback=5, wait=6)
+    return sig, None, stop
+
+
 STRATEGIES = {
     "ema_pullback": ema_pullback,
     "bb_revert": bb_revert,
@@ -124,6 +197,9 @@ STRATEGIES = {
     "london_orb": london_orb,
     "ma_cross": ma_cross,            # added last so the ML filter's strategy ids don't shift
 }
+# Not in STRATEGIES (so the ATR grid of research/walkforward doesn't run it): its stop is structural.
+# Tested with reports/scripts/nas_sweep.py. The bot and signals() accept it by name.
+EXTRA_STRATEGIES = {"ny_sweep": ny_sweep}
 
 
 # Live-only strategies: they act INSIDE the forming candle, so the candle backtester can't run them.
@@ -155,9 +231,10 @@ def touch_signal(levels: dict, bid: float) -> int:
 
 def signals(df: pd.DataFrame, name: str, sl_atr: float, rr: float, session: str = "all") -> pd.DataFrame:
     """Signal table for one strategy: signal, sl (price distance), tp (price distance)."""
-    sig, target = STRATEGIES[name](df)
+    out = {**STRATEGIES, **EXTRA_STRATEGIES}[name](df)
+    sig, target = out[0], out[1]
     a = atr(df)
-    sl = sl_atr * a
+    sl = out[2] if len(out) > 2 else sl_atr * a        # structural stop when the strategy gives one
     tp = rr * sl if target is None else np.maximum(target, 0.5 * sl)
     sig = sig.where(_session_mask(df, session), 0)
     warm = np.arange(len(df)) < 210          # indicators need history

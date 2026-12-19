@@ -41,6 +41,10 @@ Settings (.env), everything off by default:
     AI_DESK_PAPER_MAX_RISK_PERCENT=100  same, in paper mode. Gold's Asian-range stops are ~$22 (median), so
                                 0.01 lot risks ~R400 = ~24% of a R1,650 account: at 3% SIZE would veto every
                                 trade. Paper mode therefore measures the SIGNAL; the log still shows the real risk %.
+    AI_DESK_SETUPS=asia         which SCAN setups run, each with its own desks + kill-rule counters:
+                                asia (Asian-range, M5) and/or ema_bounce (EMA20/50 pullback-bounce; backtest: LOSES)
+    AI_DESK_EMA_TF=M1           ema_bounce timeframe (M1 or M5); AI_DESK_EMA_VOL=0.15 (ATR/close %),
+                                AI_DESK_EMA_SL=0.15 (stop % of price), AI_DESK_EMA_RR=2.0, AI_DESK_EMA_SIDE=both|long
     AI_DESK_STOP=mid            mid (middle of the Asian range) | atr (1.5 x ATR)
     AI_DESK_RR=3.0              target = RR x stop
     AI_DESK_FEEDS=...           comma-separated RSS URLs (default: investingLive, ex-ForexLive, and FXStreet)
@@ -72,7 +76,15 @@ APPROVE, VETO, ABSTAIN = "APPROVE", "VETO", "ABSTAIN"
 TAG = "SF AIDESK M5"                     # MT5 order comment (the bot's 3-hour M5 time exit applies to it)
 JOB_KEY = "ai_desk:{sym}:M5"
 CORE_AGENTS = ("scan", "size", "risk")   # the "core" comparison desk: no news, no VET
-DESK_KEYS = {"full": "ai_desk:{sym}:M5", "core": "ai_desk_core:{sym}:M5"}
+DESK_KEYS = {"full": "ai_desk:{sym}:M5", "core": "ai_desk_core:{sym}:M5",
+             "ema full": "ai_desk_ema:{sym}:{tf}", "ema core": "ai_desk_ema_core:{sym}:{tf}"}
+SETUP_DESKS = {"asia": ("full", "core"), "ema_bounce": ("ema full", "ema core")}
+TF_MIN = {"M1": 1, "M5": 5}
+
+
+def desk_tag(setup: str, tf: str) -> str:
+    """MT5 order comment / risk-guard tag: one open trade per symbol per setup."""
+    return TAG if setup == "asia" else f"SF AIDESKEMA {tf}"
 KILL_DAYS, KILL_MIN_R, KILL_MIN_T = 60, 0.10, 1.5
 ALL_AGENTS = ("scan", "crawler", "social", "vet", "size", "risk")
 DEFAULT_FEEDS = ("https://rss.investinglive.com", "https://www.fxstreet.com/rss/news")
@@ -106,6 +118,14 @@ class DeskConfig:
     feeds: tuple = DEFAULT_FEEDS
     news_hours: float = 6.0
     compare: bool = True
+    setup: str = "asia"
+    setups: tuple = ("asia",)
+    tf: str = "M5"
+    ema_tf: str = "M1"
+    ema_vol: float = 0.15
+    ema_sl: float = 0.15
+    ema_rr: float = 2.0
+    ema_side: str = "both"
     llm: str = "off"
     llm_key: str = field(default="", repr=False)
     llm_model: str = ""
@@ -115,6 +135,9 @@ class DeskConfig:
         g = os.getenv
         mode = g("AI_DESK_MODE", "off").strip().lower()
         agents = tuple(a.strip().lower() for a in g("AI_DESK_AGENTS", ",".join(ALL_AGENTS)).split(",") if a.strip())
+        setups = tuple(x.strip().lower() for x in g("AI_DESK_SETUPS", "asia").split(",") if x.strip() in SETUP_DESKS
+                       or x.strip().lower() in SETUP_DESKS) or ("asia",)
+        ema_tf = g("AI_DESK_EMA_TF", "M1").strip().upper()
         syms = tuple(x.strip().upper() for x in (g("AI_DESK_SYMBOLS") or g("AI_DESK_SYMBOL") or "XAUUSD").split(",")
                      if x.strip()) or ("XAUUSD",)
         feeds = tuple(u.strip() for u in g("AI_DESK_FEEDS", ",".join(DEFAULT_FEEDS)).split(",") if u.strip())
@@ -124,6 +147,10 @@ class DeskConfig:
                    risk_percent=float(g("AI_DESK_RISK_PERCENT", "1.0")),
                    max_risk_percent=float(g("AI_DESK_MAX_RISK_PERCENT", "3.0")),
                    paper_max_risk_percent=float(g("AI_DESK_PAPER_MAX_RISK_PERCENT", "100")), feeds=feeds,
+                   setups=setups, ema_tf=ema_tf if ema_tf in TF_MIN else "M1",
+                   ema_vol=float(g("AI_DESK_EMA_VOL", "0.15")), ema_sl=float(g("AI_DESK_EMA_SL", "0.15")),
+                   ema_rr=float(g("AI_DESK_EMA_RR", "2.0")),
+                   ema_side="long" if g("AI_DESK_EMA_SIDE", "both").strip().lower() == "long" else "both",
                    compare=g("AI_DESK_COMPARE", "true").strip().lower() in ("1", "true", "yes", "on"),
                    llm=g("AI_DESK_LLM", "off").strip().lower(), llm_key=g("AI_DESK_LLM_KEY", "").strip(),
                    llm_model=g("AI_DESK_LLM_MODEL", "").strip())
@@ -192,6 +219,37 @@ def scan_agent(m5: pd.DataFrame, cfg: DeskConfig) -> AgentResult:
                        f"({H:.2f}/{L:.2f}), ATR {a:.2f}",
                        {"direction": direction, "close": c, "atr": a, "asia_high": H, "asia_low": L,
                         "stop_distance": round(stop, 4), "target_distance": round(cfg.rr * stop, 4)})
+
+
+def ema_bounce_agent(m: pd.DataFrame, cfg: DeskConfig) -> AgentResult:
+    """SCAN (setup ema_bounce): EMA20/50 pullback-bounce on the last CLOSED candle (rule set of 2026-12-19).
+
+    BUY: EMA20 > EMA50, ATR(14)/close > ema_vol %, low <= EMA20, close > EMA20, close > previous high.
+    SELL: the mirror. Stop = ema_sl % of price, target = ema_rr x stop. BACKTEST (reports/ai_desk.md): loses on gold
+    M5 and BTC M1/M5 after costs; gold M1 is about break-even on very few trades. Paper only."""
+    if len(m) < 60:
+        return AgentResult("scan", ABSTAIN, f"only {len(m)} candles")
+    c = m["close"]
+    e20, e50 = c.ewm(span=20, adjust=False).mean(), c.ewm(span=50, adjust=False).mean()
+    atrp = float(atr(m).iloc[-1] / c.iloc[-1] * 100)
+    hi, lo, cl = float(m["high"].iloc[-1]), float(m["low"].iloc[-1]), float(c.iloc[-1])
+    ph, pl, a, b = float(m["high"].iloc[-2]), float(m["low"].iloc[-2]), float(e20.iloc[-1]), float(e50.iloc[-1])
+    if atrp <= cfg.ema_vol:
+        return AgentResult("scan", ABSTAIN, f"too quiet: ATR {atrp:.3f}% <= {cfg.ema_vol}%", {"direction": None})
+    up = a > b and lo <= a and cl > a and cl > ph
+    dn = a < b and hi >= a and cl < a and cl < pl and cfg.ema_side != "long"
+    if not (up or dn):
+        return AgentResult("scan", ABSTAIN, f"no bounce (EMA20 {a:.2f} {'>' if a > b else '<'} EMA50 {b:.2f})",
+                           {"direction": None})
+    direction = "BUY" if up else "SELL"
+    stop = cl * cfg.ema_sl / 100
+    return AgentResult("scan", APPROVE, f"{direction}: bounce off EMA20 {a:.2f}, close {cl:.2f} beyond previous "
+                                        f"{'high' if up else 'low'}, ATR {atrp:.3f}%",
+                       {"direction": direction, "close": cl, "stop_distance": round(stop, 4),
+                        "target_distance": round(cfg.ema_rr * stop, 4)})
+
+
+SCANS = {"asia": lambda m, cfg: scan_agent(m, cfg), "ema_bounce": lambda m, cfg: ema_bounce_agent(m, cfg)}
 
 
 BULL_WORDS = ("rate cut", "cuts rates", "dovish", "safe haven", "safe-haven", "weaker dollar", "dollar falls",
@@ -338,12 +396,12 @@ def social_agent(direction: Optional[str], sentiment: Optional[float], m5: pd.Da
     return AgentResult("social", VETO, f"news+momentum {combined:+.2f} disagree with {direction}", data)
 
 
-def m15_from_m5(m5: pd.DataFrame) -> pd.DataFrame:
-    """Closed M15 candles built from M5 (a 15-minute candle counts only once its 3rd M5 candle has closed)."""
+def m15_from_m5(m5: pd.DataFrame, tf_minutes: int = 5) -> pd.DataFrame:
+    """Closed M15 candles built from M5 (or M1) candles: a 15-minute candle counts only once its last part closed."""
     g = m5.set_index("time").resample("15min", label="left", closed="left")
     m15 = pd.DataFrame({"close": g["close"].last(), "n": g["close"].count()}).dropna()
     last = m15.index[-1] if len(m15) else None
-    if last is not None and m5["time"].iloc[-1] < last + pd.Timedelta(minutes=10):
+    if last is not None and m5["time"].iloc[-1] < last + pd.Timedelta(minutes=15 - tf_minutes):
         m15 = m15.iloc[:-1]                            # the newest 15-minute candle is still forming
     return m15.reset_index()
 
@@ -399,7 +457,7 @@ def risk_agent(direction: Optional[str], stop_distance: Optional[float], ctx: Di
     d = check(symbol=ctx["symbol"], action=direction, lot=ctx.get("lot", 0.01), price=price, stop_loss=sl,
               spread_points=(q["ask"] - q["bid"]) / ctx["meta"]["point"], point=ctx["meta"]["point"],
               account=ctx["account"], open_positions=open_pos, day_start_balance=ctx.get("day_start_balance", 0),
-              settings=s, kill_on=False if paper else None, tag=TAG,
+              settings=s, kill_on=False if paper else None, tag=ctx.get("tag", TAG),
               losses_today=ctx.get("losses_today", 0))
     return AgentResult("risk", APPROVE if d.allowed else VETO, d.reason, {"price": price, "sl": round(sl, 2)})
 
@@ -430,7 +488,7 @@ def run_pipeline(m5: pd.DataFrame, ctx: Dict[str, Any], cfg: DeskConfig, setting
     losses_today (and paper_positions). Returns {"candle", "results", "chief", "order"}; places nothing."""
     on = set(cfg.agents)
     off = lambda name: AgentResult(name, ABSTAIN, "switched off")  # noqa: E731
-    scan = safe("scan", scan_agent, m5, cfg) if "scan" in on else off("scan")
+    scan = safe("scan", SCANS.get(cfg.setup, SCANS["asia"]), m5, cfg) if "scan" in on else off("scan")
     direction = scan.data.get("direction") if scan.verdict == APPROVE else None
     stop = scan.data.get("stop_distance")
     results = [scan]
@@ -439,7 +497,7 @@ def run_pipeline(m5: pd.DataFrame, ctx: Dict[str, Any], cfg: DeskConfig, setting
         results.append(crawler)
         results.append(safe("social", social_agent, direction, crawler.data.get("sentiment"), m5)
                        if "social" in on else off("social"))
-        results.append(safe("vet", lambda: vet_agent(direction, m15_from_m5(m5))) if "vet" in on else off("vet"))
+        results.append(safe("vet", lambda: vet_agent(direction, m15_from_m5(m5, TF_MIN.get(cfg.tf, 5)))) if "vet" in on else off("vet"))
         size = (safe("size", size_agent, stop, float(ctx["account"].get("balance", 0)), ctx["meta"],
                      settings.max_lot, cfg.risk_percent,
                      cfg.max_risk_percent if cfg.mode == "demo" else cfg.paper_max_risk_percent)
@@ -454,14 +512,14 @@ def run_pipeline(m5: pd.DataFrame, ctx: Dict[str, Any], cfg: DeskConfig, setting
         lot = next((r.data.get("lot") for r in results if r.agent == "size" and r.data.get("lot")), settings.lot)
         order = {"symbol": cfg.symbol, "action": direction, "lot": lot, "sl_distance": stop,
                  "tp_distance": scan.data["target_distance"]}
-    return {"symbol": cfg.symbol, "candle": str(m5["time"].iloc[-1]), "results": results, "chief": chief, "order": order}
+    return {"symbol": cfg.symbol, "setup": cfg.setup, "candle": str(m5["time"].iloc[-1]), "results": results, "chief": chief, "order": order}
 
 
 def log_decision(decision: Dict[str, Any], path: str, mode: str, fill: Optional[Dict[str, Any]] = None,
                  desk: str = "full") -> None:
     """Append one JSON line: every agent's verdict + reason, CHIEF's call, and what FILLS did."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    row = {"type": "decision", "symbol": decision.get("symbol"), "desk": desk, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
+    row = {"type": "decision", "symbol": decision.get("symbol"), "setup": decision.get("setup", "asia"), "desk": desk, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode,
            "candle": decision["candle"], "agents": [asdict(r) for r in decision["results"]],
            "chief": asdict(decision["chief"]), "order": decision["order"], "fill": fill}
     with open(path, "a", encoding="utf-8") as f:
@@ -599,14 +657,14 @@ class HeadlineRecorder:
         return len(due)
 
 
-def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None, key: Optional[str] = None
-                ) -> Dict[str, Any]:
+def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None, key: Optional[str] = None,
+                tf: str = "M5", tag: str = TAG) -> Dict[str, Any]:
     """FILLS: paper -> a pretend trade in the bot's paper book (no order); demo -> mt5_link.place_order with the
     stop and target as price distances from the live fill (risk_guard runs again inside, DEMO only)."""
     if mode == "paper":
         if bot is None:
             return {"success": False, "reason": "paper mode needs the bot"}
-        job = {"key": key or JOB_KEY.format(sym=order["symbol"]), "strategy": "ai_desk", "symbol": order["symbol"], "tf": "M5"}
+        job = {"key": key or JOB_KEY.format(sym=order["symbol"]), "strategy": "ai_desk", "symbol": order["symbol"], "tf": tf}
         from scalpforge import mt5_link
         bot._paper_open(job, order["action"], order["sl_distance"], order["tp_distance"],
                         mt5_link.symbol_meta(order["symbol"], settings))
@@ -615,7 +673,7 @@ def fills_agent(order: Dict[str, Any], mode: str, settings, bot=None, place=None
         if place is None:
             from scalpforge.mt5_link import place_order as place
         return place(order["symbol"], order["action"], order["lot"], order["sl_distance"], order["tp_distance"],
-                     settings, comment=TAG, controls=getattr(bot, "controls", None))
+                     settings, comment=tag, controls=getattr(bot, "controls", None))
     return {"success": False, "reason": f"mode {mode}: no order"}
 
 
@@ -634,10 +692,14 @@ class AIDeskRunner:
         self.log_path = os.path.join(self.state_dir, "ai_desk_log.jsonl")
         self.events_path = os.path.join(self.state_dir, "events.jsonl")
         self.symbols = tuple(self.cfg.symbols) or (self.cfg.symbol,)
-        self.desks = {"full": tuple(self.cfg.agents)}
-        if self.cfg.compare:
-            self.desks["core"] = CORE_AGENTS
-        self.tally = {(sym, d): DailyTally(d, a) for sym in self.symbols for d, a in self.desks.items()}
+        self.desks: Dict[str, Dict[str, Any]] = {}     # desk name -> setup, agents, timeframe
+        for setup in self.cfg.setups:
+            full, core = SETUP_DESKS[setup]
+            tf = "M5" if setup == "asia" else self.cfg.ema_tf
+            self.desks[full] = {"setup": setup, "agents": tuple(self.cfg.agents), "tf": tf}
+            if self.cfg.compare:
+                self.desks[core] = {"setup": setup, "agents": CORE_AGENTS, "tf": tf}
+        self.tally = {(sym, d): DailyTally(d, x["agents"]) for sym in self.symbols for d, x in self.desks.items()}
         self.headlines = ({sym: HeadlineRecorder(self.headline_path(sym), symbol=sym) for sym in self.symbols}
                           if self.enabled else None)
         self.last_candle: Dict[str, Any] = {}
@@ -653,7 +715,7 @@ class AIDeskRunner:
         scan = next((a for a in row.get("agents", []) if a["agent"] == "scan"), {})
         fill = row.get("fill") or {}
         return {"time": row.get("time"), "candle": row.get("candle"), "symbol": row.get("symbol") or "XAUUSD",
-                "desk": row.get("desk", "full"), "mode": row.get("mode"), "votes": votes,
+                "desk": row.get("desk", "full"), "setup": row.get("setup", "asia"), "mode": row.get("mode"), "votes": votes,
                 "direction": (scan.get("data") or {}).get("direction"),
                 "chief": row.get("chief", {}).get("verdict"), "reason": row.get("chief", {}).get("reason"),
                 "filled": bool(fill.get("success")), "paper": bool(fill.get("paper"))}
@@ -683,17 +745,17 @@ class AIDeskRunner:
         name = "ai_desk_headlines.jsonl" if sym == "XAUUSD" else f"ai_desk_headlines_{sym}.jsonl"
         return os.path.join(self.state_dir, name)
 
-    @staticmethod
-    def key(sym: str, desk: str) -> str:
-        return DESK_KEYS[desk].format(sym=sym)
+    def key(self, sym: str, desk: str) -> str:
+        return DESK_KEYS[desk].format(sym=sym, tf=self.desks.get(desk, {}).get("tf", "M5"))
 
-    def started(self, sym: str) -> Optional[str]:
-        """Date of the first logged decision for this symbol = when its paper test began."""
+    def started(self, sym: str, desk: Optional[str] = None) -> Optional[str]:
+        """Date of the first logged decision for this symbol (and desk) = when its paper test began."""
         try:
             with open(self.log_path, encoding="utf-8") as f:
                 for line in f:
                     row = json.loads(line)
-                    if row.get("type", "decision") == "decision" and (row.get("symbol") or "XAUUSD") == sym:
+                    if (row.get("type", "decision") == "decision" and (row.get("symbol") or "XAUUSD") == sym
+                            and (desk is None or row.get("desk", "full") == desk)):
                         return row["time"][:10]
         except (OSError, ValueError, KeyError):
             pass
@@ -729,46 +791,53 @@ class AIDeskRunner:
         from scalpforge import mt5_link
         s = self.bot.settings
         self._news = news
-        m5 = mt5_link.rates(sym, "M5", 400, s).iloc[:-1].reset_index(drop=True)   # drop the forming candle
-        if len(m5) == 0 or m5["time"].iloc[-1] == self.last_candle.get(sym):
-            return {}
-        self.last_candle[sym] = m5["time"].iloc[-1]
-        price = float(m5["close"].iloc[-1])
-        try:                                            # one fetch per pass, shared by all symbols, desks and datasets
-            if news is None:
-                news = self._news = fetch_headlines(self.cfg.feeds, self.cfg.news_hours, now)
-            rec = self.headlines[sym]
-            rec.resolve(now, price, float(atr(m5).iloc[-1]))
-            rec.add(news, now, price)
-        except Exception as e:  # noqa: BLE001  (news problems never stop the desk; CRAWLER then abstains)
-            self.bot.log("warn", f"AI Desk headlines: {e}")
-        acc = mt5_link.account()
-        paper = self.bot.__dict__.get("paper") or {}
-        base = {"symbol": sym, "account": acc, "meta": mt5_link.symbol_meta(sym, s),
-                "tick": mt5_link.tick(sym, s), "positions": mt5_link.positions(s),
-                "day_start_balance": mt5_link.day_start_balance(acc, s),
-                "losses_today": mt5_link.losing_trades_today(s)}
-        out = {}
-        for desk, agents in self.desks.items():
-            key = self.key(sym, desk)
-            mode = self.cfg.mode if desk == "full" else "paper"
-            ctx = {**base, "paper_positions": [{"symbol": sym, "comment": TAG}] if key in paper else []}
-            if mode == "paper":
-                ctx["positions"] = []                   # paper desks only compete with their own paper trade
-            cfg = replace(self.cfg, symbol=sym, agents=agents, mode=mode)
-            decision = run_pipeline(m5, ctx, cfg, s, headlines=news if news is not None else [])
-            fill = fills_agent(decision["order"], mode, s, self.bot, key=key) if decision["order"] else None
-            log_decision(decision, self.log_path, mode, fill, desk=desk)
-            self.feed.appendleft(self.feed_item({
-                "time": now.isoformat(timespec="seconds"), "candle": decision["candle"], "symbol": sym, "desk": desk,
-                "mode": mode, "agents": [asdict(r) for r in decision["results"]],
-                "chief": asdict(decision["chief"]), "fill": fill}))
-            self.tally[(sym, desk)].add(decision, bool(fill and fill.get("success")))
-            self.last[f"{sym} {desk}"] = decision
-            out[f"{sym} {desk}"] = decision
-            if decision["order"]:
-                self.bot.log("ai_desk", f"AI Desk ({sym} {desk}) {decision['chief'].reason}: "
-                                        f"{decision['order']['action']} {sym} ({mode}) -> {fill}", job=key)
+        out: Dict[str, Any] = {}
+        base = None
+        for tf in sorted({x["tf"] for x in self.desks.values()}, key=lambda t: -TF_MIN[t]):   # M5 first
+            m = mt5_link.rates(sym, tf, 400, s).iloc[:-1].reset_index(drop=True)   # drop the forming candle
+            if len(m) == 0 or m["time"].iloc[-1] == self.last_candle.get((sym, tf)):
+                continue
+            self.last_candle[(sym, tf)] = m["time"].iloc[-1]
+            if tf == "M5" or "M5" not in {x["tf"] for x in self.desks.values()}:
+                price = float(m["close"].iloc[-1])
+                try:                                    # one fetch per pass, shared by all symbols, desks and datasets
+                    if news is None:
+                        news = self._news = fetch_headlines(self.cfg.feeds, self.cfg.news_hours, now)
+                    rec = self.headlines[sym]
+                    rec.resolve(now, price, float(atr(m).iloc[-1]))
+                    rec.add(news, now, price)
+                except Exception as e:  # noqa: BLE001  (news problems never stop the desk; CRAWLER then abstains)
+                    self.bot.log("warn", f"AI Desk headlines: {e}")
+            if base is None:
+                acc = mt5_link.account()
+                base = {"symbol": sym, "account": acc, "meta": mt5_link.symbol_meta(sym, s),
+                        "tick": mt5_link.tick(sym, s), "positions": mt5_link.positions(s),
+                        "day_start_balance": mt5_link.day_start_balance(acc, s),
+                        "losses_today": mt5_link.losing_trades_today(s)}
+            paper = self.bot.__dict__.get("paper") or {}
+            for desk, x in self.desks.items():
+                if x["tf"] != tf:
+                    continue
+                key, tag = self.key(sym, desk), desk_tag(x["setup"], tf)
+                mode = self.cfg.mode if desk in ("full", "ema full") else "paper"
+                ctx = {**base, "tag": tag, "paper_positions": [{"symbol": sym, "comment": tag}] if key in paper else []}
+                if mode == "paper":
+                    ctx["positions"] = []               # paper desks only compete with their own paper trade
+                cfg = replace(self.cfg, symbol=sym, agents=x["agents"], mode=mode, setup=x["setup"], tf=tf)
+                decision = run_pipeline(m, ctx, cfg, s, headlines=news if news is not None else [])
+                fill = (fills_agent(decision["order"], mode, s, self.bot, key=key, tf=tf, tag=tag)
+                        if decision["order"] else None)
+                log_decision(decision, self.log_path, mode, fill, desk=desk)
+                self.feed.appendleft(self.feed_item({
+                    "time": now.isoformat(timespec="seconds"), "candle": decision["candle"], "symbol": sym,
+                    "desk": desk, "setup": x["setup"], "mode": mode, "agents": [asdict(r) for r in decision["results"]],
+                    "chief": asdict(decision["chief"]), "fill": fill}))
+                self.tally[(sym, desk)].add(decision, bool(fill and fill.get("success")))
+                self.last[f"{sym} {desk}"] = decision
+                out[f"{sym} {desk}"] = decision
+                if decision["order"]:
+                    self.bot.log("ai_desk", f"AI Desk ({sym} {desk}) {decision['chief'].reason}: "
+                                            f"{decision['order']['action']} {sym} ({mode}) -> {fill}", job=key)
         return out
 
     def status(self) -> Dict[str, Any]:
@@ -780,12 +849,11 @@ class AIDeskRunner:
         desks = {}
         n_head = 0
         for sym in self.symbols:
-            started = self.started(sym)
-            for desk, agents in self.desks.items():
-                desks[f"{sym} {desk}"] = {"symbol": sym, "desk": desk, "key": self.key(sym, desk),
-                                          "agents": [a.upper() for a in agents],
+            for desk, x in self.desks.items():
+                desks[f"{sym} {desk}"] = {"symbol": sym, "desk": desk, "setup": x["setup"], "tf": x["tf"],
+                                          "key": self.key(sym, desk), "agents": [a.upper() for a in x["agents"]],
                                           "kill_rule": kill_rule(paper_results(self.events_path, self.key(sym, desk)),
-                                                                 started, now)}
+                                                                 self.started(sym, desk), now)}
             hp = self.headline_path(sym)
             if os.path.exists(hp):
                 with open(hp, encoding="utf-8") as f:

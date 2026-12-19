@@ -358,3 +358,67 @@ def test_feed_is_filled_live_and_seeded_from_the_log_after_restart(tmp_path):
     item = r2.status()["feed"][0]
     assert item["desk"] == "core" and item["symbol"] == "XAUUSD" and item["filled"] and item["direction"] == "BUY"
     assert item["votes"][0]["agent"] == "scan"
+
+
+# ---------------------------------------------------------------- EMA20/50 pullback-bounce setup
+def bounce(direction=1, n=120, vol=3.0):
+    """Trend with a last candle that dips to EMA20 and closes above the previous high (mirror for -1)."""
+    t = pd.date_range(end="2026-12-15 13:00", periods=n, freq="1min")
+    c = 2000 + direction * 0.5 * np.arange(n)
+    df = pd.DataFrame({"time": t, "open": c, "high": c + vol, "low": c - vol, "close": c})
+    e20 = df["close"].ewm(span=20, adjust=False).mean().iloc[-2]
+    i = df.index[-1]
+    if direction == 1:
+        df.loc[i, ["low", "close", "high"]] = [e20 - 1, df["high"].iloc[-2] + 0.5, df["high"].iloc[-2] + 1]
+    else:
+        df.loc[i, ["high", "close", "low"]] = [e20 + 1, df["low"].iloc[-2] - 0.5, df["low"].iloc[-2] - 1]
+    return df
+
+
+def test_ema_bounce_buy_sell_quiet_and_long_only():
+    cfg = ad.DeskConfig(setup="ema_bounce")
+    b = ad.ema_bounce_agent(bounce(1), cfg)
+    assert b.verdict == ad.APPROVE and b.data["direction"] == "BUY"
+    assert abs(b.data["stop_distance"] - b.data["close"] * 0.0015) < 1e-3 and abs(b.data["target_distance"] - 2 * b.data["stop_distance"]) < 1e-3
+    assert ad.ema_bounce_agent(bounce(-1), cfg).data["direction"] == "SELL"
+    assert ad.ema_bounce_agent(bounce(-1), replace(cfg, ema_side="long")).verdict == ad.ABSTAIN
+    quiet = ad.ema_bounce_agent(bounce(1, vol=0.5), cfg)
+    assert quiet.verdict == ad.ABSTAIN and "quiet" in quiet.reason
+
+
+def test_setups_from_env(monkeypatch):
+    monkeypatch.setenv("AI_DESK_SETUPS", "asia, ema_bounce, nonsense")
+    monkeypatch.setenv("AI_DESK_EMA_TF", "m1")
+    c = ad.DeskConfig.from_env()
+    assert c.setups == ("asia", "ema_bounce") and c.ema_tf == "M1"
+    monkeypatch.delenv("AI_DESK_SETUPS")
+    assert ad.DeskConfig.from_env().setups == ("asia",)                       # default unchanged
+
+
+def test_runner_with_both_setups_keeps_asia_keys_and_adds_ema_desks(tmp_path, monkeypatch):
+    from scalpforge import mt5_link
+    m5 = candles(last=2000.95)
+    m1 = bounce(1)
+    def rates(sym, tf, *a, **k):
+        df = m5 if tf == "M5" else m1
+        return pd.concat([df, df.tail(1).assign(time=df["time"].iloc[-1] + pd.Timedelta(minutes=5 if tf == "M5" else 1))],
+                         ignore_index=True)
+    monkeypatch.setattr(mt5_link, "rates", rates)
+    monkeypatch.setattr(mt5_link, "account", lambda: {"trade_mode": "DEMO", "balance": 100000, "equity": 100000})
+    monkeypatch.setattr(mt5_link, "symbol_meta", lambda *a: META)
+    monkeypatch.setattr(mt5_link, "tick", lambda *a: {"bid": 2060.0, "ask": 2060.34})
+    for f in ("positions", "day_start_balance", "losing_trades_today"):
+        monkeypatch.setattr(mt5_link, f, lambda *a, f=f: [] if f == "positions" else 0)
+    monkeypatch.setattr(ad, "fetch_headlines", lambda *a, **k: [])
+    bot = FakeBot()
+    r = ad.AIDeskRunner(bot, ad.DeskConfig(mode="paper", setups=("asia", "ema_bounce")), state_dir=str(tmp_path))
+    assert r.key("XAUUSD", "full") == "ai_desk:XAUUSD:M5" and r.key("XAUUSD", "ema core") == "ai_desk_ema_core:XAUUSD:M1"
+    out = r.tick()
+    assert set(out) == {"XAUUSD full", "XAUUSD core", "XAUUSD ema full", "XAUUSD ema core"}
+    assert out["XAUUSD ema core"]["results"][0].data["direction"] == "BUY"
+    assert out["XAUUSD ema core"]["order"] is not None and "ai_desk_ema_core:XAUUSD:M1" in bot.paper
+    rows = [json.loads(x) for x in open(tmp_path / "ai_desk_log.jsonl").read().splitlines()]
+    assert {x["setup"] for x in rows} == {"asia", "ema_bounce"}
+    st = r.status()["desks"]
+    assert st["XAUUSD ema full"]["tf"] == "M1" and st["XAUUSD full"]["setup"] == "asia"
+    assert ad.desk_tag("ema_bounce", "M1") == "SF AIDESKEMA M1" and ad.desk_tag("asia", "M5") == ad.TAG

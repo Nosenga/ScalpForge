@@ -71,3 +71,34 @@ If core does as well as full, the news and VET agents are dead weight.
 | Walk-forward | 160 | 33.8 | **-0.25** | -2.96 |
 
 On BTC the setup clearly **loses**, and weekends are the worst. The median stop is about $513, roughly 5.6% of the account at 0.01 lot. BTC runs as its own paper desk (`AI_DESK_SYMBOLS=XAUUSD,BTCUSD`), with separate stats, kill-rule counter and headline file (`state/ai_desk_headlines_BTCUSD.jsonl`), so its results don't mix with gold's. BTC has its own news keywords: war and fear count as bearish for BTC, while they're bullish for gold, and ETF flows, hacks and regulation are included.
+
+## EMA20/50 pullback-bounce (added 2026-12-19, `AI_DESK_SETUPS=ema_bounce`)
+
+**Rules:**
+- Trend: EMA20 above EMA50 for longs, below for shorts.
+- Volatility: ATR/close above 0.15%.
+- Pullback: the candle's low touches EMA20 (the high, for shorts).
+- Bounce: the close is back beyond EMA20 and beyond the previous candle's high (low, for shorts).
+- Exits: stop 0.15%, target 0.30% (2:1), no exit rule.
+
+**Costs:** real spread, slippage of 0.27 on gold and 7.7 on BTC, entry on the next candle. Script: `reports/scripts/ema_bounce_backtest.py`.
+
+| Market | Round-trip cost | Break-even win % (0.15/0.30) | As written | Win % | Walk-forward | Variants positive |
+|---|---|---|---|---|---|---|
+| Gold M1 (100 days) | 0.022% | 38% | +0.04R on 45 trades, t 0.16 | 36 | **-0.05R** (468 trades) | 3 of 24 |
+| Gold M5 (17 months) | 0.021% | 38% | **-0.17R** on 975, t -3.7 | 29 | **-0.15R** | 0 of 24 |
+| BTC M1 (68 days) | 0.081% | 51% | **-0.61R** on 690 | 16 | **-0.44R** | 0 of 24 |
+| BTC M5 (11 months) | 0.106% | 57% | **-0.66R** on 2,474 | 14 | **-0.52R** | 0 of 24 |
+
+**Recent windows, as written:**
+- Gold M1: no trades in the last 7 days; -0.10R over the last 30 days.
+- Gold M5: -0.54R over 7 days, -0.24R over 30 days.
+
+The 7-day and 30-day checks fail too.
+
+**Why it fails:**
+- On gold M1, the 0.15% volatility filter passes only 1% of candles, so it gives about 45 trades in 100 days, which is noise.
+- On BTC, spread plus slippage eats about 70% of a 0.15% stop before the trade starts.
+- Long-only isn't better: gold M1 long-only is -0.44R.
+
+**Verdict: does not work.** It's available as a paper-only setup with its own desks and kill-rule counters (keys `ai_desk_ema[_core]:SYMBOL:M1`). It's off unless `AI_DESK_SETUPS` includes `ema_bounce`, and the Asian-range desks and their counters are untouched.

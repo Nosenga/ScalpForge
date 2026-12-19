@@ -785,7 +785,7 @@ const AD_AGENTS = [
 const AD = {sel: null, animated: {}, seen: null, head: 0, on: false};
 const adCls = (v) => ({APPROVE: 'v-approve', VETO: 'v-veto', ABSTAIN: 'v-abstain'}[v] || 'v-idle');
 const adShort = (t, n = 90) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const adLabel = (k, x) => `${x ? x.symbol : k.split(' ')[0]} · ${(x ? x.desk : k.split(' ')[1]) === 'core' ? 'Core' : 'Full'}`;
+const adLabel = (k, x) => { const desk = x ? x.desk : k.split(' ').slice(1).join(' '); return `${x ? x.symbol : k.split(' ')[0]} · ${desk.startsWith('ema') ? 'EMA bounce ' : ''}${desk.endsWith('core') ? 'Core' : 'Full'}`; };
 
 function adNodes(last) {
   const votes = {}; (last ? last.votes : []).forEach(v => votes[v.agent] = v);
@@ -827,7 +827,7 @@ function adFeed(feed, force) {
     const chief = f.chief || 'ABSTAIN';
     return `<div class="ad-item${isNew ? ' new' : ''}${f.direction ? '' : ' dim'}">
       <div class="mono text-3" style="font-size:.7rem">${fmtClock(f.time)}</div>
-      <div><b>${esc(f.symbol)}</b> <span class="text-3">${f.desk === 'core' ? 'core' : 'full'}</span> ${f.direction ? sideBadge(f.direction) : ''}
+      <div><b>${esc(f.symbol)}</b> <span class="text-3">${esc(f.desk)}</span> ${f.direction ? sideBadge(f.direction) : ''}
         <div class="ad-dots">${dots}</div><div class="text-3" style="font-size:.7rem;margin-top:.2rem">${esc(adShort(f.reason, 110))}</div></div>
       <div><span class="badge ${{APPROVE: 'badge-green', VETO: 'badge-red'}[chief] || 'badge-blue'}">${f.filled ? (f.paper ? 'PAPER' : 'SENT') : esc(chief)}</span></div></div>`;
   }).join('');

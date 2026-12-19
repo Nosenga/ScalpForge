@@ -294,6 +294,7 @@ def test_runner_runs_full_and_core_desks_logs_and_rolls_day(tmp_path, monkeypatc
     st = r.status()
     assert st["desks"]["XAUUSD full"]["kill_rule"]["status"] == "collecting" and "XAUUSD full" in st["last"]
     assert st["desks"]["XAUUSD full"]["kill_rule"]["started"] is not None
+    assert st["desks"]["XAUUSD full"]["paper_account"]["start"] == 1650.0
     assert len(r.headlines["XAUUSD"].pending) == 1
 
 
@@ -422,3 +423,37 @@ def test_runner_with_both_setups_keeps_asia_keys_and_adds_ema_desks(tmp_path, mo
     st = r.status()["desks"]
     assert st["XAUUSD ema full"]["tf"] == "M1" and st["XAUUSD full"]["setup"] == "asia"
     assert ad.desk_tag("ema_bounce", "M1") == "SF AIDESKEMA M1" and ad.desk_tag("asia", "M5") == ad.TAG
+
+
+# ---- virtual paper account
+def test_paper_account_compounds_and_tracks_drawdown():
+    from strategies.ai_desk import paper_account
+    res = [{"time": "2026-12-21T09:00:00+00:00", "r": 3.0}, {"time": "2026-12-21T10:00:00+00:00", "r": -1.0},
+           {"time": "2026-12-21T11:00:00+00:00", "r": -1.0}]
+    a = paper_account(res, 1650, 1.0)
+    # 1650 * 1.03 = 1699.5; * 0.99 = 1682.505; * 0.99 = 1665.67995
+    assert a["balance"] == 1665.68
+    assert a["pnl"] == 15.68 and a["return_pct"] == 0.95
+    assert a["max_dd_pct"] == round((1699.5 - 1665.67995) / 1699.5 * 100, 2)
+    assert [p["balance"] for p in a["curve"]] == [1650.0, 1699.5, 1682.51, 1665.68]
+    assert a["currency"] == "R" and a["trades"] == 3
+
+
+def test_paper_account_empty_and_downsampled():
+    from strategies.ai_desk import paper_account
+    a = paper_account([], 1000, 2.0)
+    assert a["balance"] == 1000 and a["pnl"] == 0 and len(a["curve"]) == 1
+    res = [{"time": f"t{i}", "r": 0.5} for i in range(500)]
+    b = paper_account(res, 1000, 1.0, max_points=50)
+    assert len(b["curve"]) == 50 and b["curve"][0]["balance"] == 1000 and b["curve"][-1]["balance"] == b["balance"]
+
+
+def test_paper_account_config_from_env(monkeypatch):
+    from strategies.ai_desk import DeskConfig
+    monkeypatch.setenv("AI_DESK_PAPER_BALANCE", "2000")
+    monkeypatch.setenv("AI_DESK_PAPER_RISK_PERCENT", "0.5")
+    c = DeskConfig.from_env()
+    assert c.paper_balance == 2000 and c.paper_risk_percent == 0.5 and c.paper_currency == "R"
+    monkeypatch.delenv("AI_DESK_PAPER_RISK_PERCENT")
+    monkeypatch.setenv("AI_DESK_RISK_PERCENT", "2")
+    assert DeskConfig.from_env().paper_risk_percent == 2.0

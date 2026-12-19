@@ -115,6 +115,9 @@ class DeskConfig:
     risk_percent: float = 1.0
     max_risk_percent: float = 3.0
     paper_max_risk_percent: float = 100.0
+    paper_balance: float = 1650.0
+    paper_risk_percent: float = 1.0
+    paper_currency: str = "R"
     feeds: tuple = DEFAULT_FEEDS
     news_hours: float = 6.0
     compare: bool = True
@@ -147,6 +150,9 @@ class DeskConfig:
                    risk_percent=float(g("AI_DESK_RISK_PERCENT", "1.0")),
                    max_risk_percent=float(g("AI_DESK_MAX_RISK_PERCENT", "3.0")),
                    paper_max_risk_percent=float(g("AI_DESK_PAPER_MAX_RISK_PERCENT", "100")), feeds=feeds,
+                   paper_balance=float(g("AI_DESK_PAPER_BALANCE", "1650")),
+                   paper_risk_percent=float(g("AI_DESK_PAPER_RISK_PERCENT", g("AI_DESK_RISK_PERCENT", "1.0"))),
+                   paper_currency=(g("AI_DESK_PAPER_CURRENCY", "R").strip() or "R")[:4],
                    setups=setups, ema_tf=ema_tf if ema_tf in TF_MIN else "M1",
                    ema_vol=float(g("AI_DESK_EMA_VOL", "0.15")), ema_sl=float(g("AI_DESK_EMA_SL", "0.15")),
                    ema_rr=float(g("AI_DESK_EMA_RR", "2.0")),
@@ -581,6 +587,26 @@ def paper_results(events_path: str, key: str) -> List[Dict[str, Any]]:
     return out
 
 
+def paper_account(results: List[Dict[str, Any]], balance: float = 1650.0, risk_percent: float = 1.0,
+                  currency: str = "R", max_points: int = 120) -> Dict[str, Any]:
+    """A virtual account for one desk: starts at `balance`, each closed paper trade risks `risk_percent` of the
+    balance at that moment (compounding), so a trade of r R changes it by balance * risk% * r. Paper only."""
+    bal, peak, max_dd = float(balance), float(balance), 0.0
+    curve = [{"time": results[0]["time"] if results else None, "balance": round(bal, 2)}]
+    for x in results:
+        bal += bal * risk_percent / 100.0 * float(x["r"])
+        bal = max(bal, 0.0)
+        peak = max(peak, bal)
+        max_dd = max(max_dd, (peak - bal) / peak * 100 if peak > 0 else 0.0)
+        curve.append({"time": x["time"], "balance": round(bal, 2)})
+    if len(curve) > max_points:                      # keep the shape, send at most max_points to the browser
+        step = (len(curve) - 1) / (max_points - 1)
+        curve = [curve[round(i * step)] for i in range(max_points)]
+    return {"start": round(float(balance), 2), "balance": round(bal, 2), "pnl": round(bal - balance, 2),
+            "return_pct": round((bal / balance - 1) * 100, 2) if balance else 0.0, "max_dd_pct": round(max_dd, 2),
+            "risk_percent": risk_percent, "currency": currency, "trades": len(results), "curve": curve}
+
+
 # ------------------------------------------------------------------ kill rule
 def kill_rule(results: List[Dict[str, Any]], started: Optional[str], today: Optional[datetime] = None,
               days: int = KILL_DAYS, min_r: float = KILL_MIN_R, min_t: float = KILL_MIN_T) -> Dict[str, Any]:
@@ -850,10 +876,13 @@ class AIDeskRunner:
         n_head = 0
         for sym in self.symbols:
             for desk, x in self.desks.items():
+                res = paper_results(self.events_path, self.key(sym, desk))
                 desks[f"{sym} {desk}"] = {"symbol": sym, "desk": desk, "setup": x["setup"], "tf": x["tf"],
                                           "key": self.key(sym, desk), "agents": [a.upper() for a in x["agents"]],
-                                          "kill_rule": kill_rule(paper_results(self.events_path, self.key(sym, desk)),
-                                                                 self.started(sym, desk), now)}
+                                          "kill_rule": kill_rule(res, self.started(sym, desk), now),
+                                          "paper_account": paper_account(res, self.cfg.paper_balance,
+                                                                         self.cfg.paper_risk_percent,
+                                                                         self.cfg.paper_currency)}
             hp = self.headline_path(sym)
             if os.path.exists(hp):
                 with open(hp, encoding="utf-8") as f:

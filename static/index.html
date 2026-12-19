@@ -135,6 +135,17 @@
   .ad-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:1.25rem; margin-top:1.25rem; }
   @media (max-width:900px) { .ad-grid { grid-template-columns:1fr; } }
   .ad-h3 { font-size:1rem; margin:0 0 .6rem; display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+  .ad-acct { border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.9rem 1rem; margin-bottom:1rem; }
+  .ad-acct-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem 1.2rem; }
+  .ad-acct-bal { font-family:var(--font-mono); font-size:1.6rem; font-weight:700; }
+  .ad-acct-st { display:flex; gap:1rem; flex-wrap:wrap; font-size:.75rem; color:var(--text-2); }
+  .ad-acct-st b { font-family:var(--font-mono); color:var(--text); font-weight:600; }
+  .ad-eq { width:100%; height:110px; display:block; margin-top:.6rem; }
+  .ad-eq .base { stroke:var(--border); stroke-dasharray:4 4; stroke-width:1; }
+  .ad-eq .ln { fill:none; stroke-width:2; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+  .ad-eq.up .ln { stroke:var(--green); } .ad-eq.dn .ln { stroke:var(--red); } .ad-eq.flat .ln { stroke:var(--blue); }
+  .ad-eq .ar { opacity:.18; } .ad-eq.up .ar { fill:var(--green); } .ad-eq.dn .ar { fill:var(--red); } .ad-eq.flat .ar { fill:var(--blue); }
+  .ad-ring .bal { font-family:var(--font-mono); font-size:.72rem; margin-top:.15rem; }
   .ad-rings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
   .ad-ring { border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.75rem; text-align:center; }
   .ad-ring svg { transform:rotate(-90deg); }
@@ -550,6 +561,8 @@
 
     <div class="ad-grid">
       <div>
+        <h3 class="ad-h3">Paper account <span class="text-3" style="font-weight:400;font-size:.75rem" id="adAcctDesk"></span></h3>
+        <div class="ad-acct" id="adAcct"><div class="ad-empty">No desk yet</div></div>
         <h3 class="ad-h3">Kill rule <span class="text-3" style="font-weight:400;font-size:.75rem" id="adRule"></span></h3>
         <div class="ad-rings" id="adRings"></div>
         <div class="ad-tiles">
@@ -957,6 +970,25 @@ function adNodes(last) {
   }).join('');
 }
 
+function adMoney(v, cur) { const n = Number(v || 0); return (n < 0 ? '−' : '') + esc(cur || 'R') + Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function adAcct(k, x) {
+  const a = x && x.paper_account;
+  if (!a) return '<div class="ad-empty">No paper account data</div>';
+  const pts = a.curve || [], W = 600, H = 110, P = 6;
+  const vals = pts.map(p => p.balance), lo = Math.min(a.start, ...vals), hi = Math.max(a.start, ...vals), rng = (hi - lo) || 1;
+  const X = i => pts.length > 1 ? (i / (pts.length - 1)) * W : W, Y = v => P + (H - 2 * P) * (1 - (v - lo) / rng);
+  const line = pts.length > 1 ? pts.map((p, i) => `${X(i).toFixed(1)},${Y(p.balance).toFixed(1)}`).join(' ') : `0,${Y(a.start).toFixed(1)} ${W},${Y(a.start).toFixed(1)}`;
+  const dir = a.pnl > 0 ? 'up' : a.pnl < 0 ? 'dn' : 'flat', by = Y(a.start).toFixed(1);
+  const chart = `<svg class="ad-eq ${dir}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Equity curve">
+    <polygon class="ar" points="0,${by} ${line} ${W},${by}"/><line class="base" x1="0" x2="${W}" y1="${by}" y2="${by}"/><polyline class="ln" points="${line}"/></svg>`;
+  const pc = a.pnl > 0 ? 'text-green' : a.pnl < 0 ? 'text-red' : 'text-2';
+  return `<div class="ad-acct-top"><div class="ad-acct-bal">${adMoney(a.balance, a.currency)}</div>
+      <div class="${pc} mono">${a.pnl >= 0 ? '+' : ''}${adMoney(a.pnl, a.currency)} (${signed(a.return_pct, 2)}%)</div></div>
+    <div class="ad-acct-st"><span>Start <b>${adMoney(a.start, a.currency)}</b></span><span>Risk <b>${esc(a.risk_percent)}%</b>/trade</span>
+      <span>Closed <b>${esc(a.trades)}</b></span><span>Max drawdown <b>${esc(a.max_dd_pct)}%</b></span></div>
+    ${chart}${a.trades ? '' : '<div class="text-3" style="font-size:.72rem;margin-top:.3rem">No closed paper trades yet: the curve starts with the first one.</div>'}`;
+}
+
 function adRing(k, x) {
   const r = x.kill_rule, p = Math.min(1, (r.trading_days || 0) / (r.days_needed || 60)), C = 213.6;
   return `<div class="ad-ring ${esc(r.status)}" title="${esc(r.text)}">
@@ -964,6 +996,7 @@ function adRing(k, x) {
       <circle class="fg" cx="42" cy="42" r="34" style="--off:${(C * (1 - p)).toFixed(1)}"/></svg>
       <div class="mid"><div><b>${esc(r.trading_days)}</b>/${esc(r.days_needed)}<br><span class="text-3" style="font-size:.6rem">days</span></div></div></div>
     <div class="t">${esc(adLabel(k, x))}</div>
+    ${x.paper_account ? `<div class="bal ${x.paper_account.pnl > 0 ? 'text-green' : x.paper_account.pnl < 0 ? 'text-red' : 'text-2'}">${adMoney(x.paper_account.balance, x.paper_account.currency)}</div>` : ''}
     <div class="s">${esc(r.trades)} trades · ${r.avg_r == null ? '–' : signed(r.avg_r, 3) + 'R'} · t ${r.t == null ? '–' : esc(r.t)}</div>
     <span class="badge ${{collecting: 'badge-blue', pass: 'badge-green', kill: 'badge-red'}[r.status] || 'badge-blue'}" style="margin-top:.35rem">${esc(r.status)}</span></div>`;
 }
@@ -1024,6 +1057,8 @@ function renderDesk(s) {
     v.innerHTML = `<b>CHIEF</b> <span class="badge ${{APPROVE: 'badge-green', VETO: 'badge-red'}[last.chief] || 'badge-blue'}">${esc(last.chief)}</span>
       ${last.direction ? sideBadge(last.direction) : ''} <span class="text-2">${esc(last.reason)}</span><span class="text-3 mono" style="margin-left:auto;font-size:.75rem">candle ${esc(last.candle)} UTC</span>`;
   }
+  const acct = AD.sel ? adAcct(AD.sel, d.desks[AD.sel]) : '<div class="ad-empty">No desk yet</div>';
+  if (AD.acct !== acct) { AD.acct = acct; $('adAcct').innerHTML = acct; $('adAcctDesk').textContent = AD.sel ? adLabel(AD.sel, d.desks[AD.sel]) + ' · virtual, no real money' : ''; }
   const rings = keys.map(k => adRing(k, d.desks[k])).join('') || '<div class="ad-empty">No desks</div>';
   if (AD.rings !== rings) {
     AD.rings = rings; $('adRings').innerHTML = rings;     // the ring fills itself with a CSS animation

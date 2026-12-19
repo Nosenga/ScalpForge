@@ -215,71 +215,106 @@
   .badge:hover { transform:scale(1.06); }
   .toggle-flip, .bl-switch input { transition:transform .2s; }
   .bl-switch input:checked { transform:scale(1.1); }
-  /* ---- Motion layer v2: always-on motion ---- */
-  @property --mxa { syntax:'<angle>'; initial-value:0deg; inherits:false; }
-  #mxBg { position:fixed; inset:0; z-index:0; pointer-events:none; overflow:hidden; }
-  #mxBg i { position:absolute; width:46vmax; height:46vmax; border-radius:50%; filter:blur(70px); opacity:.20; mix-blend-mode:screen; }
-  #mxBg i:nth-child(1) { background:#3b82f6; left:-12vmax; top:-14vmax; animation:mxBlob1 22s ease-in-out infinite alternate; }
-  #mxBg i:nth-child(2) { background:#8b5cf6; right:-14vmax; top:12vh; animation:mxBlob2 26s ease-in-out infinite alternate; }
-  #mxBg i:nth-child(3) { background:#00e676; left:28vw; bottom:-24vmax; opacity:.10; animation:mxBlob3 30s ease-in-out infinite alternate; }
-  @keyframes mxBlob1 { to { transform:translate(30vw, 22vh) scale(1.25); } }
-  @keyframes mxBlob2 { to { transform:translate(-26vw, 30vh) scale(.85); } }
-  @keyframes mxBlob3 { to { transform:translate(-18vw, -26vh) scale(1.3); } }
-  #mxBg b { position:absolute; inset:-50%; background-image:linear-gradient(rgba(59,130,246,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(59,130,246,.07) 1px, transparent 1px);
-            background-size:56px 56px; transform:perspective(600px) rotateX(58deg); transform-origin:50% 100%; animation:mxGrid 6s linear infinite;
-            -webkit-mask-image:linear-gradient(to top, #000 0%, transparent 55%); mask-image:linear-gradient(to top, #000 0%, transparent 55%); }
-  @keyframes mxGrid { to { background-position:0 56px, 0 0; } }
-  #mxBg s { position:absolute; left:0; right:0; height:120px; top:-120px; background:linear-gradient(to bottom, transparent, rgba(139,92,246,.06), transparent); animation:mxScan 9s linear infinite; }
-  @keyframes mxScan { to { top:110%; } }
-  /* glowing, rotating borders on every glass card */
-  .glass { position:relative; }
-  .glass::before { content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; pointer-events:none; z-index:1;
-                   background:conic-gradient(from var(--mxa), transparent 0 62%, rgba(59,130,246,.85) 75%, rgba(139,92,246,.95) 82%, rgba(0,230,118,.6) 88%, transparent 94%);
-                   -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude;
-                   animation:mxSpin 7s linear infinite; opacity:.75; }
-  .bento.glass::before { animation-duration:4.5s; opacity:1; }
-  .page.on .section.glass:nth-of-type(2n)::before { animation-direction:reverse; animation-duration:9s; }
-  @keyframes mxSpin { to { --mxa:360deg; } }
-  .gradient-text { background-size:220% 100%; background-image:linear-gradient(90deg, #3b82f6, #8b5cf6, #00e676, #3b82f6); animation:mxShimmer 5s linear infinite; }
+  /* ---- Motion layer v2 (performance pass): GPU-friendly, switchable Full / Lite / Off ---- */
+  /* Speed: no animated layer sits under a blur. Glass cards drop backdrop blur (the main cost in
+     Edge, because the candle chart behind them redraws every frame) and get a slightly more solid background; the
+     theme's full-page background shift is replaced by layers that only move with transform/opacity. Off also hides
+     the moving candle chart. */
+  .glass { backdrop-filter:none; -webkit-backdrop-filter:none; background:rgba(18,18,26,.88); }
+  .navbar { backdrop-filter:none; -webkit-backdrop-filter:none; background:rgba(11,11,12,.94); }
+  .tabs { backdrop-filter:none; background:rgba(18,18,26,.9); }
+  body { animation:none; }
+  #bg2 { filter:none; }
+  html[data-motion=off] #bg, html[data-motion=off] #bg2, html[data-motion=off] #mk, html[data-motion=off] #flash { display:none; }
+  html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] *::after { animation:none !important; transition:none !important; }
+  html.mx-paused *, html.mx-paused *::before, html.mx-paused *::after,
+  .mx-offscreen, .mx-offscreen *, .mx-offscreen::before, .mx-offscreen::after { animation-play-state:paused !important; }
+  /* background (Full only): soft colour glows + perspective grid + light sweep, all transform-animated */
+  #mxBg { position:fixed; inset:0; z-index:0; pointer-events:none; overflow:hidden; display:none; contain:strict; }
+  html[data-motion=full] #mxBg { display:block; }
+  #mxBg i { position:absolute; width:70vmax; height:70vmax; border-radius:50%; will-change:transform; }
+  #mxBg i:nth-child(1) { background:radial-gradient(circle, rgba(59,130,246,.20), transparent 62%); left:-25vmax; top:-30vmax; animation:mxBlob1 22s ease-in-out infinite alternate; }
+  #mxBg i:nth-child(2) { background:radial-gradient(circle, rgba(139,92,246,.20), transparent 62%); right:-28vmax; top:0; animation:mxBlob2 26s ease-in-out infinite alternate; }
+  #mxBg i:nth-child(3) { background:radial-gradient(circle, rgba(0,230,118,.09), transparent 62%); left:15vw; bottom:-40vmax; animation:mxBlob3 30s ease-in-out infinite alternate; }
+  @keyframes mxBlob1 { to { transform:translate3d(30vw, 22vh, 0) scale(1.2); } }
+  @keyframes mxBlob2 { to { transform:translate3d(-26vw, 30vh, 0) scale(.85); } }
+  @keyframes mxBlob3 { to { transform:translate3d(-18vw, -26vh, 0) scale(1.25); } }
+  #mxBg u { position:absolute; left:0; right:0; bottom:0; height:45vh; overflow:hidden; perspective:600px;
+            -webkit-mask-image:linear-gradient(to top, #000, transparent); mask-image:linear-gradient(to top, #000, transparent); }
+  #mxBg u b { position:absolute; left:-50%; right:-50%; top:0; height:200%; transform-origin:50% 0; will-change:transform;
+              background-image:linear-gradient(rgba(59,130,246,.10) 1px, transparent 1px), linear-gradient(90deg, rgba(59,130,246,.10) 1px, transparent 1px);
+              background-size:56px 56px; animation:mxGrid 3s linear infinite; }
+  @keyframes mxGrid { from { transform:rotateX(60deg) translate3d(0, -56px, 0); } to { transform:rotateX(60deg) translate3d(0, 0, 0); } }
+  #mxBg s { position:absolute; left:0; right:0; top:0; height:140px; will-change:transform;
+            background:linear-gradient(to bottom, transparent, rgba(139,92,246,.07), transparent); animation:mxScan 10s linear infinite; }
+  @keyframes mxScan { from { transform:translate3d(0, -140px, 0); } to { transform:translate3d(0, 110vh, 0); } }
+  /* glowing borders: sections pulse (opacity only); the 4 stat cards get a rotating ring (one small rotating layer each) */
+  html:not([data-motion=off]) .section.glass { position:relative; }
+  html:not([data-motion=off]) .section.glass::before { content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; pointer-events:none; z-index:1;
+      background:linear-gradient(120deg, rgba(59,130,246,.75), rgba(139,92,246,.75) 40%, transparent 60%, rgba(0,230,118,.45));
+      -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; opacity:.45; }
+  html[data-motion=full] .section.glass::before { animation:mxEdge 3.5s ease-in-out infinite; will-change:opacity; }
+  html[data-motion=full] .page.on .section.glass:nth-of-type(2n)::before { animation-delay:-1.7s; }
+  @keyframes mxEdge { 50% { opacity:1; } }
+  .mx-ring { position:absolute; inset:0; border-radius:inherit; padding:1px; pointer-events:none; z-index:1; overflow:hidden; display:none;
+             -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; }
+  html:not([data-motion=off]) .mx-ring { display:block; }
+  .mx-ring i { position:absolute; left:50%; top:50%; width:150%; aspect-ratio:1; margin:-75% 0 0 -75%; will-change:transform;
+               background:conic-gradient(transparent 0 60%, #3b82f6 75%, #8b5cf6 83%, #00e676 90%, transparent 96%); }
+  html[data-motion=full] .mx-ring i { animation:mxRot 4.5s linear infinite; }
+  @keyframes mxRot { to { transform:rotate(360deg); } }
+  html[data-motion=full] .gradient-text { background-size:220% 100%; background-image:linear-gradient(90deg, #3b82f6, #8b5cf6, #00e676, #3b82f6); animation:mxShimmer 5s linear infinite; }
   @keyframes mxShimmer { to { background-position:-220% 0; } }
-  .section-title svg, .bento .stat-label::before { animation:mxIcon 2.6s ease-in-out infinite; }
-  @keyframes mxIcon { 50% { transform:scale(1.18); filter:drop-shadow(0 0 6px rgba(59,130,246,.9)); } }
+  html[data-motion=full] .section-title svg { animation:mxIcon 2.6s ease-in-out infinite; will-change:transform; }
+  @keyframes mxIcon { 50% { transform:scale(1.18); } }
   .stat-label::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--green); margin-right:.45rem; box-shadow:var(--glow-green); vertical-align:middle; }
-  /* sparklines in the stat cards */
+  html[data-motion=full] .stat-label::before { animation:mxBlink 1.6s ease-in-out infinite; }
+  @keyframes mxBlink { 50% { opacity:.25; } }
+  /* sparklines + equalizers in the stat cards */
   .mx-spark { position:absolute; left:0; right:0; bottom:0; height:46%; pointer-events:none; opacity:.9; }
-  .mx-spark .ln { fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; filter:drop-shadow(0 0 4px currentColor); }
-  .mx-spark .wave { animation:mxWave 3s linear infinite; }
+  html[data-motion=off] .mx-spark, html[data-motion=off] .mx-eq { display:none; }
+  .mx-spark .ln { fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .mx-wave { position:absolute; inset:0; overflow:hidden; }
+  .mx-wave svg { position:absolute; left:0; top:0; width:200%; height:100%; }
+  html[data-motion=full] .mx-wave svg { animation:mxWave 3s linear infinite; will-change:transform; }
   @keyframes mxWave { to { transform:translateX(-50%); } }
-  .mx-spark .dot { animation:mxDot 1.4s ease-in-out infinite; transform-box:fill-box; transform-origin:center; }
-  @keyframes mxDot { 50% { transform:scale(1.8); opacity:.5; } }
+  .mx-pip { position:absolute; width:8px; height:8px; margin:-4px 0 0 -4px; border-radius:50%; background:currentColor; box-shadow:0 0 8px currentColor; }
+  html[data-motion=full] .mx-pip { animation:mxDot 1.4s ease-in-out infinite; will-change:transform, opacity; }
+  @keyframes mxDot { 50% { transform:scale(1.9); opacity:.45; } }
   .mx-eq { position:absolute; right:1rem; bottom:1rem; display:flex; gap:3px; align-items:flex-end; height:28px; }
-  .mx-eq i { width:4px; border-radius:2px; background:var(--grad-primary); animation:mxEq 1s ease-in-out infinite; }
+  .mx-eq i { width:4px; height:28px; border-radius:2px; background:var(--grad-primary); transform-origin:50% 100%; transform:scaleY(.4); will-change:transform; }
+  html[data-motion=full] .mx-eq i { animation:mxEq 1s ease-in-out infinite; }
   .mx-eq i:nth-child(2) { animation-delay:-.2s; } .mx-eq i:nth-child(3) { animation-delay:-.5s; } .mx-eq i:nth-child(4) { animation-delay:-.7s; } .mx-eq i:nth-child(5) { animation-delay:-.35s; }
-  @keyframes mxEq { 0%,100% { height:20%; } 50% { height:100%; } }
-  .bento > * { position:relative; z-index:2; }
+  @keyframes mxEq { 0%,100% { transform:scaleY(.2); } 50% { transform:scaleY(1); } }
+  .bento > *:not(.mx-ring):not(.mx-spark):not(.mx-eq) { position:relative; z-index:2; }
   /* live ticker */
-  .mx-ticker { position:relative; overflow:hidden; margin:0 0 1rem; border:1px solid var(--border); border-radius:12px; background:rgba(18,18,26,.7); height:34px;
+  .mx-ticker { position:relative; overflow:hidden; margin:0 0 1rem; border:1px solid var(--border); border-radius:12px; background:rgba(18,18,26,.85); height:34px; contain:content;
                -webkit-mask-image:linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image:linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
-  .mx-ticker .tr { position:absolute; white-space:nowrap; top:0; line-height:34px; font-family:var(--font-mono); font-size:.75rem; color:var(--text-2); animation:mxTick 45s linear infinite; }
+  html[data-motion=off] .mx-ticker { display:none; }
+  .mx-ticker .tr { position:absolute; white-space:nowrap; top:0; line-height:34px; font-family:var(--font-mono); font-size:.75rem; color:var(--text-2); will-change:transform; animation:mxTick 50s linear infinite; }
+  html[data-motion=lite] .mx-ticker .tr { animation-duration:90s; }
   .mx-ticker .tr span { margin-right:2.5rem; } .mx-ticker .tr b { margin-right:.4rem; }
-  @keyframes mxTick { from { transform:translateX(0); } to { transform:translateX(-50%); } }
-  .mx-ecg { width:90px; height:22px; } .mx-ecg path { fill:none; stroke:var(--green); stroke-width:1.6; stroke-dasharray:180; animation:mxEcg 1.8s linear infinite; filter:drop-shadow(0 0 3px var(--green)); }
+  @keyframes mxTick { from { transform:translate3d(0,0,0); } to { transform:translate3d(-50%,0,0); } }
+  .mx-ecg { width:90px; height:22px; } .mx-ecg path { fill:none; stroke:var(--green); stroke-width:1.6; stroke-dasharray:180; }
+  html[data-motion=full] .mx-ecg path { animation:mxEcg 1.8s linear infinite; }
+  html[data-motion=off] .mx-ecg { display:none; }
   @keyframes mxEcg { from { stroke-dashoffset:180; } to { stroke-dashoffset:-180; } }
-  /* tables, badges, P/L */
-  .table .text-green, .table td.text-green { animation:mxGlowG 2.2s ease-in-out infinite; }
-  .table .text-red, .table td.text-red { animation:mxGlowR 2.2s ease-in-out infinite; }
+  /* open positions only (few rows): glowing P/L */
+  html[data-motion=full] #pos .text-green { animation:mxGlowG 2.2s ease-in-out infinite; }
+  html[data-motion=full] #pos .text-red { animation:mxGlowR 2.2s ease-in-out infinite; }
   @keyframes mxGlowG { 50% { text-shadow:0 0 10px rgba(0,230,118,.9); } }
   @keyframes mxGlowR { 50% { text-shadow:0 0 10px rgba(255,61,87,.9); } }
-  .badge-green, .badge-red { animation:mxBadge 2.6s ease-in-out infinite; }
-  @keyframes mxBadge { 50% { box-shadow:0 0 14px currentColor; } }
-  .table thead th { position:relative; }
   .table-wrap { position:relative; }
-  .table-wrap::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; pointer-events:none;
-                       background:linear-gradient(90deg, transparent, var(--blue), var(--purple), transparent); background-size:50% 100%; background-repeat:no-repeat;
-                       animation:mxBar 3.5s linear infinite; }
-  @keyframes mxBar { from { background-position:-50% 0; } to { background-position:150% 0; } }
-  .bento { transform-style:preserve-3d; will-change:transform; }
+  html[data-motion=full] .table-wrap::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; pointer-events:none; will-change:opacity;
+      background:linear-gradient(90deg, transparent, var(--blue), var(--purple), transparent); animation:mxEdge 3s ease-in-out infinite; opacity:.3; }
   .stat-value { text-shadow:0 0 18px rgba(59,130,246,.35); }
+  /* motion switch */
+  .mx-switch { display:inline-flex; border:1px solid var(--border); border-radius:10px; overflow:hidden; background:rgba(18,18,26,.9); }
+  .mx-switch button { border:0; background:transparent; color:var(--text-3); font:inherit; font-size:.7rem; font-weight:700; padding:.35rem .55rem; cursor:pointer; letter-spacing:.04em; }
+  .mx-switch button[aria-pressed=true] { background:var(--grad-primary); color:#fff; }
+  .mx-switch span { font-size:.65rem; color:var(--text-3); padding:0 .4rem 0 .55rem; align-self:center; }
+  /* AI Desk tab: lighter in Lite (no per-agent pulses) */
+  html[data-motion=lite] .ad-ava, html[data-motion=lite] .ad-radar::before, html[data-motion=lite] .ad-ring.kill, html[data-motion=lite] .ad-verdict.go { animation:none !important; }
 </style>
 </head>
 <body>
@@ -1066,7 +1101,7 @@ refresh(); loadBacktest(); loadStrategies();
   });
   // button ripple
   document.addEventListener('pointerdown', (e) => {
-    const b = e.target.closest('.btn, .tab'); if (!b || b.disabled) return;
+    const b = e.target.closest('.btn, .tab'); if (!b || b.disabled || document.documentElement.dataset.motion === 'off') return;
     const r = b.getBoundingClientRect(), s = Math.max(r.width, r.height), sp = document.createElement('span');
     sp.className = 'mx-ripple'; sp.style.width = sp.style.height = s + 'px';
     sp.style.left = (e.clientX - r.left - s / 2) + 'px'; sp.style.top = (e.clientY - r.top - s / 2) + 'px';
@@ -1074,83 +1109,100 @@ refresh(); loadBacktest(); loadStrategies();
     b.style.overflow = 'hidden'; b.appendChild(sp); setTimeout(() => sp.remove(), 650);
   });
 })();
-// ---- Motion layer v2: background, sparklines, counters, live ticker, 3D tilt (visual only)
+// ---- Motion layer v2 (performance pass): Full / Lite / Off switch (remembered), background, sparklines,
+// counters, ticker, tilt. Pauses everything while the tab is hidden and animations that are off-screen.
 (() => {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const bg = document.createElement('div'); bg.id = 'mxBg'; bg.innerHTML = '<i></i><i></i><i></i><b></b><s></s>';
+  const root = document.documentElement;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const saved = localStorage.getItem('sfMotion');
+  const setMotion = (m) => { root.dataset.motion = m; localStorage.setItem('sfMotion', m);
+    document.querySelectorAll('.mx-switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); };
+  root.dataset.motion = ['full', 'lite', 'off'].includes(saved) ? saved : (reduce ? 'off' : 'full');
+  const motion = () => root.dataset.motion;
+  // header switch
+  const nav = document.querySelector('.nav-right');
+  if (nav) {
+    nav.insertAdjacentHTML('afterbegin', '<div class="mx-switch" role="group" aria-label="Animations"><span>Motion</span>'
+      + ['full', 'lite', 'off'].map(m => `<button type="button" data-m="${m}" aria-pressed="${m === motion()}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('') + '</div>');
+    nav.querySelector('.mx-switch').addEventListener('click', (e) => { const b = e.target.closest('button[data-m]'); if (b) setMotion(b.dataset.m); });
+  }
+  // pause while hidden; pause off-screen sections
+  document.addEventListener('visibilitychange', () => root.classList.toggle('mx-paused', document.hidden));
+  const io = new IntersectionObserver((es) => es.forEach(e => e.target.classList.toggle('mx-offscreen', !e.isIntersecting)), {rootMargin: '100px'});
+  const observe = () => document.querySelectorAll('.section.glass, .bento, .mx-ticker').forEach(el => { if (!el.dataset.io) { el.dataset.io = 1; io.observe(el); } });
+  // background layers
+  const bg = document.createElement('div'); bg.id = 'mxBg'; bg.innerHTML = '<i></i><i></i><i></i><u><b></b></u><s></s>';
   document.body.prepend(bg);
-  // heartbeat line next to the live status
   const live = document.querySelector('.live');
   if (live) live.insertAdjacentHTML('afterbegin', '<svg class="mx-ecg" viewBox="0 0 90 22"><path d="M0 11 H28 L32 4 L36 18 L40 2 L44 20 L48 11 H90"/></svg>');
-  // live ticker above the tabs: latest activity + jobs
+  // rotating ring on the stat cards
+  document.querySelectorAll('.bento').forEach(b => b.insertAdjacentHTML('afterbegin', '<span class="mx-ring"><i></i></span>'));
+  // ticker
   const tabs = document.querySelector('.tabs');
   const tk = document.createElement('div'); tk.className = 'mx-ticker'; tk.innerHTML = '<div class="tr"></div>';
   if (tabs) tabs.before(tk);
+  observe();
   const kcol = {order: 'var(--green)', exit: 'var(--green)', error: 'var(--red)', kill: 'var(--red)', refused: 'var(--red)',
                 paper: 'var(--yellow)', paper_exit: 'var(--yellow)', watch: 'var(--yellow)', warn: 'var(--yellow)', ai_desk: 'var(--purple)'};
-  let tkSig = '';
+  let tkSig = '', tkAt = 0;
   const ticker = (s) => {
+    if (Date.now() - tkAt < 15000 && tkSig) return;   // rebuild at most every 15 s (it restarts the scroll)
     const ev = (s.events || []).slice(0, 14);
     const items = ev.map(e => `<span><b style="color:${kcol[e.kind] || 'var(--blue)'}">${esc(String(e.kind).toUpperCase())}</b>${esc(String(e.msg).slice(0, 90))}</span>`);
     if (s.account) items.unshift(`<span><b style="color:var(--blue)">EQUITY</b>${esc(s.account.equity)} ${esc(s.account.currency)}</span>`);
     items.unshift(`<span><b style="color:var(--purple)">JOBS</b>${s.jobs.length} running · ${s.jobs.filter(j => j.watch).length} watch-only</span>`);
-    const sig = items.join('');
-    if (sig === tkSig) return; tkSig = sig;
-    tk.firstChild.innerHTML = sig + sig;            // twice, so the loop is seamless
+    const sig = items.join(''); if (sig === tkSig) return;
+    tkSig = sig; tkAt = Date.now(); tk.firstChild.innerHTML = sig + sig;
   };
-  // sparklines: history of each stat card's number, drawn as a glowing line with a pulsing end dot
-  const hist = {};
-  const W = 300, H = 60;
-  document.querySelectorAll('.bento').forEach(b => {
-    const v = b.querySelector('.stat-value'); if (!v) return;
-    b.insertAdjacentHTML('beforeend', `<svg class="mx-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="g${v.id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><g class="body"></g></svg>`);
-    hist[v.id] = [];
-  });
+  // sparklines
+  const hist = {}, W = 300, H = 60;
+  document.querySelectorAll('.bento').forEach(b => { const v = b.querySelector('.stat-value'); if (!v) return;
+    b.insertAdjacentHTML('beforeend', `<div class="mx-spark"><div class="body" style="position:absolute;inset:0"></div></div>`);
+    hist[v.id] = []; });
   const num = (t) => { const m = String(t).replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : null; };
-  const wave = (col) => { let d = 'M0 ' + H / 2; for (let x = 0; x <= W * 2; x += 10) d += ` L${x} ${(H / 2 + Math.sin(x / 22) * 9).toFixed(1)}`;
-    return `<g class="wave" style="color:${col}"><path class="ln" stroke="currentColor" d="${d}" opacity=".55"/></g>`; };
-  const spark = (id, val, text) => {
-    const svg = document.querySelector(`#${id}`)?.closest('.bento')?.querySelector('.mx-spark .body'); if (!svg) return;
+  const wave = (col) => { let d = 'M0 ' + H / 2; for (let x = 0; x <= W * 2; x += 10) d += ` L${x} ${(H / 2 + Math.sin(x / W * Math.PI * 4) * 9).toFixed(1)}`;
+    return `<div class="mx-wave" style="color:${col}"><svg viewBox="0 0 ${W * 2} ${H}" preserveAspectRatio="none"><path class="ln" stroke="currentColor" d="${d}" opacity=".55" vector-effect="non-scaling-stroke"/></svg></div>`; };
+  const sparkSig = {};
+  const spark = (id, val) => {
+    const svg = document.getElementById(id)?.closest('.bento')?.querySelector('.mx-spark .body'); if (!svg) return;
     const box = svg.closest('.bento');
-    if (val === null) {                               // words (DEMO, WATCH): equalizer bars instead of a line
-      svg.innerHTML = ''; if (!box.querySelector('.mx-eq')) box.insertAdjacentHTML('beforeend', '<span class="mx-eq"><i></i><i></i><i></i><i></i><i></i></span>');
-      return;
-    }
+    if (val === null) { svg.innerHTML = ''; if (!box.querySelector('.mx-eq')) box.insertAdjacentHTML('beforeend', '<span class="mx-eq"><i></i><i></i><i></i><i></i><i></i></span>'); return; }
     const h = hist[id]; if (h[h.length - 1] !== val) h.push(val); if (h.length > 40) h.shift();
     const col = h.length > 1 && h[h.length - 1] < h[0] ? 'var(--red)' : id === 'pl' && val < 0 ? 'var(--red)' : 'var(--green)';
+    const sig = h.join(',') + col; if (sparkSig[id] === sig) return; sparkSig[id] = sig;   // redraw only on change
     if (h.length < 3) { svg.innerHTML = wave(col); return; }
     const lo = Math.min(...h), hi = Math.max(...h), sp = hi - lo || 1;
     const pts = h.map((y, i) => [i / (h.length - 1) * W, H - 6 - (y - lo) / sp * (H - 14)]);
-    const d = 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
-    const [ex, ey] = pts[pts.length - 1];
-    svg.innerHTML = `<g style="color:${col}"><path d="${d} L${W} ${H} L0 ${H} Z" fill="url(#g${id})"/><path class="ln" stroke="currentColor" d="${d}"/>
-      <circle class="dot" cx="${ex - 3}" cy="${ey}" r="3.5" fill="currentColor"/></g>`;
+    const d = 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L'), [ex, ey] = pts[pts.length - 1];
+    svg.innerHTML = `<div style="position:absolute;inset:0;color:${col}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%"><defs><linearGradient id="g${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="${d} L${W} ${H} L0 ${H} Z" fill="url(#g${id})"/><path class="ln" stroke="currentColor" d="${d}" vector-effect="non-scaling-stroke"/></svg><span class="mx-pip" style="left:${(ex / W * 100).toFixed(2)}%;top:${(ey / H * 100).toFixed(2)}%"></span></div>`;
   };
-  // counters: numbers roll to their new value instead of jumping
+  // rolling numbers (Full and Lite)
   const roll = (el, from, to, text) => {
     const m = text.replace(/,/g, '').match(/-?\d+(\.\d+)?/); if (!m) return;
     const dec = (m[0].split('.')[1] || '').length, t0 = performance.now(), dur = 900;
-    const fmt = (x) => text.replace(/-?[\d,]+(\.\d+)?/, (x < 0 ? '-' : (text.trim().startsWith('+') ? '' : '')) + Math.abs(x).toLocaleString('en-US', {minimumFractionDigits: dec, maximumFractionDigits: dec}));
+    const fmt = (x) => text.replace(/-?[\d,]+(\.\d+)?/, (x < 0 ? '-' : '') + Math.abs(x).toLocaleString('en-US', {minimumFractionDigits: dec, maximumFractionDigits: dec}));
     el.dataset.rolling = '1';
     const step = (t) => { const p = Math.max(0, Math.min(1, (t - t0) / dur)), e = 1 - Math.pow(1 - p, 3);
-      el.textContent = p < 1 ? fmt(from + (to - from) * e) : text; if (p < 1) requestAnimationFrame(step); else delete el.dataset.rolling; };
+      el.textContent = p < 1 ? fmt(from + (to - from) * e) : text; if (p < 1 && !document.hidden) requestAnimationFrame(step); else { el.textContent = text; delete el.dataset.rolling; } };
     requestAnimationFrame(step);
   };
   const lastTxt = {};
   const stats = () => document.querySelectorAll('.bento .stat-value').forEach(el => {
     if (el.dataset.rolling) return;
     const t = el.textContent, v = num(t), prev = lastTxt[el.id];
-    if (prev === undefined) { lastTxt[el.id] = t; if (v !== null) roll(el, 0, v, t); spark(el.id, v, t); return; }
-    if (prev !== t) { const pv = num(prev); lastTxt[el.id] = t; if (v !== null && pv !== null && pv !== v) roll(el, pv, v, t); }
-    spark(el.id, v, t);
+    if (prev === undefined) { lastTxt[el.id] = t; if (v !== null && motion() !== 'off') roll(el, 0, v, t); spark(el.id, v); return; }
+    if (prev !== t) { const pv = num(prev); lastTxt[el.id] = t; if (motion() !== 'off' && v !== null && pv !== null && pv !== v) roll(el, pv, v, t); }
+    spark(el.id, v);
   });
-  // 3D tilt on stat cards
-  document.querySelectorAll('.bento, .st-card, .ad-node').forEach(c => {
-    c.addEventListener('mousemove', (e) => { const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-      c.style.transform = `perspective(700px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg) translateY(-3px)`; });
+  // 3D tilt (Full only), one update per animation frame
+  document.querySelectorAll('.bento, .st-card').forEach(c => {
+    let raf = 0, ev = null;
+    c.addEventListener('mousemove', (e) => { if (motion() !== 'full') return; ev = e; if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; const r = c.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width - .5, y = (ev.clientY - r.top) / r.height - .5;
+        c.style.transform = `perspective(700px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg) translateY(-3px)`; }); });
     c.addEventListener('mouseleave', () => { c.style.transform = ''; });
   });
-  const tick = () => { const s = window.__lastStatus; if (!s) return; try { ticker(s); stats(); } catch (e) { console.log('motion', e); } };
+  const tick = () => { const s = window.__lastStatus; if (!s || document.hidden) return; try { ticker(s); stats(); observe(); } catch (e) { console.log('motion', e); } };
   const _r = refresh;
   refresh = async function () { await _r(); tick(); };
 })();

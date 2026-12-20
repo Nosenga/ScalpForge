@@ -240,7 +240,89 @@ ASIA_EXIT_NY_MIN = 16 * 60
 
 # Not in STRATEGIES (so the ATR grid of research/walkforward doesn't run it): its stop is structural.
 # Tested with reports/scripts/nas_sweep.py. The bot and signals() accept it by name.
-EXTRA_STRATEGIES = {"ny_sweep": ny_sweep, "asia_range": asia_range}
+def smc_signals(df, pivot_len=5, bos_buf=0.1, ob_lookback=10, max_ob=3, fvg_min=0.3, max_fvg=4,
+                struct_win=15, need_pd=True, sl_buf=0.3, min_risk=0.3, max_risk=3.0, cooldown=5):
+    """Price action / SMC setups, a bar-by-bar port of ScriptForge's "SMC & Price Action" indicator
+    (project file scriptforge/ScriptForge.pine, default inputs):
+    - swings: 5-bar pivots; BOS/CHoCH = a close beyond the last unbroken swing by 0.1 ATR
+    - demand OB = the last down candle (within 10 bars) before a bullish break; supply OB the mirror
+    - FVGs of at least 0.3 ATR; OBs die on a close through them, FVGs when filled
+    - a liquidity sweep of a swing also counts as recent structure
+    - BUY when the bias is bullish, a bullish break/sweep happened in the last 15 bars, this candle
+      wicks into a demand OB (else a bullish FVG) and closes back above its bottom, price is in the
+      discount half of the swing range, and the stop (0.3 ATR under the zone) is 0.3-3 ATR away.
+    Returns (signal, None, stop distance). Uses only closed candles (no lookahead)."""
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    a = atr(df).to_numpy()
+    n = len(df)
+    sig = np.zeros(n, dtype=int)
+    stop = np.full(n, np.nan)
+    sh = sl_ = np.nan
+    shb = slb = -1
+    dz, sz, gb, gs = [], [], [], []          # [top, bot]
+    bias, broken_h, broken_l, swept_h, swept_l = 0, -2, -2, -2, -2
+    bull_bar = bear_bar = last_setup = -10**9
+    P = pivot_len
+    for t in range(n):
+        at = a[t]
+        k = t - P                            # pivot at k is confirmed at t
+        if k - P >= 0:
+            if h[k] > h[k - P:k].max() and h[k] >= h[k + 1:t + 1].max():
+                sh, shb = h[k], k
+            if l[k] < l[k - P:k].min() and l[k] <= l[k + 1:t + 1].min():
+                sl_, slb = l[k], k
+        dz = [z for z in dz if not c[t] < z[1]]
+        sz = [z for z in sz if not c[t] > z[0]]
+        gb = [z for z in gb if not l[t] <= z[1]]
+        gs = [z for z in gs if not h[t] >= z[0]]
+        lz = next((z[1] for z in reversed(dz) if l[t] <= z[0] and c[t] >= z[1]), None)
+        if lz is None:
+            lz = next((z[1] for z in reversed(gb) if l[t] <= z[0] and c[t] >= z[1]), None)
+        szt = next((z[0] for z in reversed(sz) if h[t] >= z[1] and c[t] <= z[0]), None)
+        if szt is None:
+            szt = next((z[0] for z in reversed(gs) if h[t] >= z[1] and c[t] <= z[0]), None)
+        if shb >= 0 and shb != broken_h and c[t] > sh + at * bos_buf:
+            for i in range(1, ob_lookback + 1):
+                if t - i >= 0 and c[t - i] < o[t - i]:
+                    dz.append([h[t - i], l[t - i]]); dz = dz[-max_ob:]
+                    break
+            broken_h, bias, bull_bar = shb, 1, t
+        if slb >= 0 and slb != broken_l and c[t] < sl_ - at * bos_buf:
+            for i in range(1, ob_lookback + 1):
+                if t - i >= 0 and c[t - i] > o[t - i]:
+                    sz.append([h[t - i], l[t - i]]); sz = sz[-max_ob:]
+                    break
+            broken_l, bias, bear_bar = slb, -1, t
+        if t >= 2 and l[t] > h[t - 2] and l[t] - h[t - 2] > at * fvg_min:
+            gb.append([l[t], h[t - 2]]); gb = gb[-max_fvg:]
+        if t >= 2 and h[t] < l[t - 2] and l[t - 2] - h[t] > at * fvg_min:
+            gs.append([l[t - 2], h[t]]); gs = gs[-max_fvg:]
+        if slb >= 0 and l[t] < sl_ and c[t] > sl_ and slb != swept_l:
+            swept_l, bull_bar = slb, t
+        if shb >= 0 and h[t] > sh and c[t] < sh and shb != swept_h:
+            swept_h, bear_bar = shb, t
+        if not np.isfinite(at) or t - last_setup <= cooldown or shb < 0 or slb < 0:
+            continue
+        eq = (sh + sl_) / 2
+        if bias == 1 and t - bull_bar <= struct_win and lz is not None and (not need_pd or c[t] < eq):
+            r = c[t] - (lz - at * sl_buf)
+            if at * min_risk < r < at * max_risk:
+                sig[t], stop[t], last_setup = 1, r, t
+                continue
+        if bias == -1 and t - bear_bar <= struct_win and szt is not None and (not need_pd or c[t] > eq):
+            r = (szt + at * sl_buf) - c[t]
+            if at * min_risk < r < at * max_risk:
+                sig[t], stop[t], last_setup = -1, r, t
+    return pd.Series(sig, index=df.index), pd.Series(stop, index=df.index)
+
+
+def smc_zone(df):
+    """Price action (SMC) zone retest, ScriptForge indicator rules; stop beyond the zone."""
+    sig, stop = smc_signals(df)
+    return sig, None, stop
+
+
+EXTRA_STRATEGIES = {"ny_sweep": ny_sweep, "asia_range": asia_range, "smc_zone": smc_zone}
 
 
 # Live-only strategies: they act INSIDE the forming candle, so the candle backtester can't run them.

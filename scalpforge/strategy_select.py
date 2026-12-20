@@ -34,6 +34,7 @@ ABOUT = {
     "rsi2_trend": ("Dip in a trend", "Strong trends: with the EMA200 trend, buys when RSI2 is under 10, sells when over 90."),
     "donchian_touch": ("Breakout, enter on touch", "Same as the breakout, but enters the moment price breaks the level instead of waiting for the candle to close. Demo experiment: earlier entries, more fake-outs, real fills slip."),
     "asia_range": ("Asian range breakout", "Gold: first M5 close beyond the 19:00-03:00 New York (Asia) range, between 03:00 and 11:00 NY; stop mid-range, 3R target, exit 16:00 NY (watch-only forward test, unproven)."),
+    "smc_zone": ("Price action (SMC)", "ScriptForge's SMC rules: after a break of structure or a liquidity sweep, buy a wick into a demand order block or bullish FVG in the discount half of the range (sells the mirror); stop 0.3 ATR beyond the zone, 2R target (watch-only test)."),
     "ny_sweep": ("NY open sweep", "NAS100 at the New York open: price spikes past yesterday's or the pre-market high/low, then snaps back; trade the reversal (watch-only test)."),
     "ma_cross": ("MA crossover", "Trend starts: buys when EMA9 crosses above EMA21 (sells below), only in the direction of the EMA200 trend."),
     "london_orb": ("London open breakout", "Forex and gold at the London open: first break of the 06:00-06:59 UTC range, once a day."),

@@ -299,7 +299,7 @@ class Bot:
 
     SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
              "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS",
-             "ny_sweep": "NYSWEEP", "asia_range": "ASIA", "ai_desk": "AIDESK"}
+             "ny_sweep": "NYSWEEP", "asia_range": "ASIA", "smc_zone": "SMC", "ai_desk": "AIDESK"}
 
     @classmethod
     def _tag(cls, job):

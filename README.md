@@ -197,6 +197,7 @@ All in `scalpforge/strategies.py`.
 | `london_orb` | Break of the 06:00 UTC hour's range between 07:00 and 10:00, once a day |
 | `ma_cross` | EMA9 crosses EMA21, only in the EMA200 trend direction (added 2026-12-18; lost or broke even on every symbol in the held-out test) |
 | `ny_sweep` | NAS100, New York open 09:30-11:00 NY time: spike past yesterday's or the pre-market high/low, close back inside and past the last 5 candles' extreme, enter the other way; stop beyond the spike (structural). Walk-forward on USA100 M5: +0.12R over 80 trades, not proven. Watch-only (`reports/scripts/nas_sweep.py`) |
+| `smc_zone` | Price action (SMC), ScriptForge indicator rules: after a break of structure or liquidity sweep, buy a wick into a demand order block / bullish FVG in the discount half of the range (sells mirrored); stop 0.3 ATR beyond the zone, 2R target. Walk-forward on 23 symbols x M1/M5/M15: 0 of 69 passed, gold M5 -0.19R over 979 trades. Watch-only on gold M5 (`reports/smc_test.md`) |
 
 Stops are ATR-based, targets a multiple of the stop. Trades still open after 60 candles (M1) or 36 candles (M5) are closed, as in the backtest. The same code drives the backtest and the live bot.
 

@@ -160,7 +160,8 @@ class Bot:
         self.controls = c
         tp = f"{c.tp_pips:g} pips" if c.tp_pips else "strategy exit"
         msg = (f"Trade settings changed: lot {c.lot} (cap {c.lot_cap}), max {c.max_open} open, "
-               f"{c.max_trades_day} trades/day, take profit {tp}")
+               f"{c.max_trades_day} trades/day, take profit {tp}"
+               + (", SPREAD CHECKS OFF" if c.ignore_spread else ""))
         self.log("info", msg)
         self.tg.send(tg.plain("⚙️", msg))
 
@@ -486,11 +487,11 @@ class Bot:
         tp_dist = float(sig["tp"])
         if c.tp_pips:
             tp_dist = c.tp_pips * ctl.pip_size(job["symbol"], meta["point"])
-            if tp_dist <= 2 * spread * meta["point"]:
+            if tp_dist <= 2 * spread * meta["point"] and not c.ignore_spread:
                 self.log("skip", f"{job['key']} {action}: {c.tp_pips:g}-pip target is not more than twice the "
                                  f"spread ({spread} pts)")
                 return
-        if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
+        if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"] and not c.ignore_spread:
             self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
             return
         if job.get("watch"):

@@ -97,3 +97,20 @@ def test_percent_stop_still_works_as_backstop():
     d = check(settings=s, account={**DEMO, "equity": 590.0})      # -41%
     assert not d and d.trip_kill_switch
     assert check(settings=s, account={**DEMO, "equity": 980.0})    # -2%: no longer trips
+
+
+def test_dashboard_can_switch_spread_checks_off_but_stop_is_still_required():
+    from types import SimpleNamespace
+    from scalpforge import risk_guard as rg
+    from scalpforge.config import Settings
+    s = Settings()
+    s.trading_enabled, s.allowed_symbols = True, ["BTCUSD"]
+    s.max_spread_points = {"BTCUSD": 100}
+    acc = {"trade_mode": "DEMO", "equity": 1000.0, "balance": 1000.0}
+    ctl = SimpleNamespace(lot_cap=0.01, max_open=3, max_trades_day=25, ignore_spread=False)
+    args = dict(symbol="BTCUSD", action="BUY", lot=0.01, price=100000.0, stop_loss=99950.0, spread_points=39000,
+                point=0.001, account=acc, open_positions=[], day_start_balance=1000.0, settings=s, kill_on=False)
+    assert not rg.check_order(**args, controls=ctl).allowed
+    ctl.ignore_spread = True
+    assert rg.check_order(**args, controls=ctl).allowed
+    assert not rg.check_order(**{**args, "stop_loss": 100000.0}, controls=ctl).allowed

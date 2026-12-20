@@ -43,6 +43,7 @@ class Controls:
     max_trades_day: int = 10
     tp_pips: float = 0.0
     risk_pct: float = 0.0
+    ignore_spread: bool = False      # dashboard opt-in: skip every spread check (costs are still paid)
 
 
 def hard_limits(s: Settings) -> dict:
@@ -71,6 +72,9 @@ def validate(data: dict, s: Settings) -> Controls:
     trades = num("max_trades_day", int)
     tp = round(num("tp_pips", float), 1)
     risk = round(float(data.get("risk_pct") or 0), 2) if "risk_pct" in data else 0.0
+    ign = data.get("ignore_spread", False)
+    if not isinstance(ign, bool):
+        raise ValueError("ignore_spread must be true or false")
     if not 0.01 <= lot_cap <= h["max_lot"]:
         raise ValueError(f"Lot cap must be between 0.01 and {h['max_lot']} (MAX_LOT in .env)")
     if not 0.01 <= lot <= lot_cap:
@@ -83,7 +87,8 @@ def validate(data: dict, s: Settings) -> Controls:
         raise ValueError(f"Take profit must be 0 (strategy exit) or 1 to {MAX_TP_PIPS} pips")
     if not (risk == risk and 0 <= risk <= MAX_RISK_PCT):
         raise ValueError(f"Risk per trade must be 0 (fixed lot) to {MAX_RISK_PCT}%")
-    return Controls(lot=lot, lot_cap=lot_cap, max_open=max_open, max_trades_day=trades, tp_pips=tp, risk_pct=risk)
+    return Controls(lot=lot, lot_cap=lot_cap, max_open=max_open, max_trades_day=trades, tp_pips=tp, risk_pct=risk,
+                    ignore_spread=ign)
 
 
 def load(s: Settings) -> Controls:
@@ -104,6 +109,7 @@ def load(s: Settings) -> Controls:
     c.tp_pips = c.tp_pips if 0 <= c.tp_pips <= MAX_TP_PIPS else 0.0
     try:
         c.risk_pct = float(c.risk_pct) if 0 <= float(c.risk_pct) <= MAX_RISK_PCT else 0.0
+        c.ignore_spread = c.ignore_spread is True
     except (TypeError, ValueError):
         c.risk_pct = 0.0
     return c

@@ -499,6 +499,8 @@
       <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="ctl-hint" id="hOpen"></div></div>
       <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="ctl-hint">counted from 00:00 UTC (02:00 your time)</div></div>
     </div>
+    <label class="bl-switch" style="margin:.25rem 0 .75rem"><input type="checkbox" id="cSpread"> Ignore the spread (take trades even when the spread is wide)</label>
+    <div class="risk-box ctl-warn" id="spreadWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Spread checks are off.</b> Every trade still pays the spread the moment it opens. With a small pip target the spread can be most of the target (BTC: about $39 spread vs a 50-pip / $50 target), so trades start deep in the red. Demo only, stop loss and every other limit still apply.</span></div>
     <div class="risk-box ctl-warn" id="ctlWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Pip target is on.</b> This replaces the take profit the backtest tested (a multiple of the stop, based on ATR), so live results can differ from the backtest. The stop loss still comes from the strategy and is always sent.</span></div>
     <p class="foot-note">These can only be set inside the hard limits in .env (MAX_LOT, MAX_POSITIONS). Demo only, the 2% daily loss stop, the stop loss and the spread filter can't be changed here.</p>
   </section>
@@ -792,8 +794,9 @@ $('btFilter').onchange = renderBacktest;
 // ---- trade settings form
 const CTL = {cTp: 'tp_pips', cLot: 'lot', cRisk: 'risk_pct', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day'};
 let ctlSaved = null, ctlDirty = false;
-function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; ctlDirty = false; ctlWarn(); }
-function ctlWarn() { $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; }
+function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; $('cSpread').checked = !!c.ignore_spread; ctlDirty = false; ctlWarn(); }
+$('cSpread').addEventListener('change', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); });
+function ctlWarn() { $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; $('spreadWarn').style.display = $('cSpread').checked ? 'flex' : 'none'; }
 function ctlHints(s) {
   const h = s.hard_limits, pips = Object.entries(s.pip_sizes || {}).filter(([, v]) => v).map(([k, v]) => `1 pip on ${k} = ${v}`).join(' · ');
   $('hTp').textContent = '0 = strategy exit' + (pips ? ' · ' + pips : '');
@@ -806,6 +809,7 @@ Object.keys(CTL).forEach(id => $(id).addEventListener('input', () => { ctlDirty 
 $('ctlReset').onclick = () => { if (ctlSaved) fillControls(ctlSaved); $('ctlState').textContent = 'Changes undone'; };
 $('ctlSave').onclick = async () => {
   const body = {}; for (const [id, k] of Object.entries(CTL)) body[k] = $(id).value === '' ? null : Number($(id).value);
+  body.ignore_spread = $('cSpread').checked;
   const btn = $('ctlSave'); btn.disabled = true;
   try {
     const r = await fetch('/api/controls', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});

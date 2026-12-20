@@ -94,11 +94,15 @@ def check_order(symbol: str, action: str, lot: float, price: float,
             return Decision(False, f"Daily loss stop hit ({loss_pct:.2f}% >= {settings.max_daily_loss_pct}%)",
                             trip_kill_switch=True)
 
+    sl_points = abs(price - stop_loss) / point if point else 0
+    if sl_points <= 0:
+        return Decision(False, "Stop loss distance is zero")
+    if controls is not None and getattr(controls, "ignore_spread", False):
+        return Decision(True, "OK (spread checks off on the dashboard)")
     cap = settings.max_spread_points.get(symbol)
     if cap is not None and spread_points > cap:
         return Decision(False, f"Spread {spread_points:.0f} pts is above the {cap} pt cap for {symbol}")
-    sl_points = abs(price - stop_loss) / point if point else 0
-    if sl_points <= 0 or spread_points > settings.max_spread_sl_frac * sl_points:
+    if spread_points > settings.max_spread_sl_frac * sl_points:
         return Decision(False, f"Spread {spread_points:.0f} pts is more than "
                                f"{settings.max_spread_sl_frac:.0%} of the {sl_points:.0f} pt stop")
 

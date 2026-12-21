@@ -40,7 +40,7 @@ SYMBOLS = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"]
 TFS = ["M1", "M5"]
 TUNE_SHARE = 0.70
 MIN_TUNE_TRADES = 30
-MAX_HOLD = {"M1": 60, "M5": 36}          # 1 hour on M1, 3 hours on M5
+MAX_HOLD = {"M1": 60, "M5": 36, "M15": 32}          # 1 hour on M1, 3 hours on M5, 8 hours on M15 (watch-only)
 
 GRID = {
     "sl_atr": [1.0, 1.5, 2.5],

@@ -38,7 +38,7 @@ from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_s
 from .research import DEFAULT, MAX_HOLD
 from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES, atr, signals, touch_levels, touch_signal
 
-TF_MINUTES = {"M1": 1, "M5": 5}
+TF_MINUTES = {"M1": 1, "M5": 5, "M15": 15}     # M15: watch-only jobs
 
 
 def _now():
@@ -287,6 +287,8 @@ class Bot:
     # ------------------------------------------------------------ limit / stop orders
     def _cancel_pendings(self, why, keep=lambda o: False):
         """Cancel ScalpForge's waiting orders (except the ones keep() likes) and say so in the log."""
+        if not getattr(self.settings, "trading_enabled", True) and not kill_switch_on():
+            return               # a watch-only copy must not cancel the orders of the ScalpForge that trades
         try:
             for o in mt5_link.pending_orders(self.settings):
                 if keep(o):
@@ -358,7 +360,7 @@ class Bot:
 
     SHORT = {"ema_pullback": "EMAPB", "bb_revert": "BBREV", "donchian_break": "DONCH",
              "rsi2_trend": "RSI2", "london_orb": "ORB", "donchian_touch": "DTOUCH", "ma_cross": "MACROSS",
-             "ny_sweep": "NYSWEEP", "asia_range": "ASIA", "smc_zone": "SMC", "ai_desk": "AIDESK"}
+             "ny_sweep": "NYSWEEP", "asia_range": "ASIA", "smc_zone": "SMC", "band_snap": "BANDSNAP", "ai_desk": "AIDESK"}
 
     @classmethod
     def _tag(cls, job):

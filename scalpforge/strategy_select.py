@@ -22,7 +22,7 @@ from .config import REPORTS_DIR, STATE_DIR, Settings
 from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES
 
 PATH = os.path.join(STATE_DIR, "strategies.json")
-TIMEFRAMES = ("M1", "M5")
+TIMEFRAMES = ("M1", "M5", "M15")      # M15 only for watch-only jobs (see validate)
 MAX_JOBS = 20
 _lock = threading.Lock()
 
@@ -35,6 +35,7 @@ ABOUT = {
     "donchian_touch": ("Breakout, enter on touch", "Same as the breakout, but enters the moment price breaks the level instead of waiting for the candle to close. Demo experiment: earlier entries, more fake-outs, real fills slip."),
     "asia_range": ("Asian range breakout", "Gold: first M5 close beyond the 19:00-03:00 New York (Asia) range, between 03:00 and 11:00 NY; stop mid-range, 3R target, exit 16:00 NY (watch-only forward test, unproven)."),
     "smc_zone": ("Price action (SMC)", "ScriptForge's SMC rules: after a break of structure or a liquidity sweep, buy a wick into a demand order block or bullish FVG in the discount half of the range (sells the mirror); stop 0.3 ATR beyond the zone, 2R target (watch-only test)."),
+    "band_snap": ("Band snapback", "Gold M15: a close more than 3 sigma outside the 20-candle Bollinger band, bet on the way back to the middle; stop 1 ATR (watch-only test, unproven)."),
     "ny_sweep": ("NY open sweep", "NAS100 at the New York open: price spikes past yesterday's or the pre-market high/low, then snaps back; trade the reversal (watch-only test)."),
     "ma_cross": ("MA crossover", "Trend starts: buys when EMA9 crosses above EMA21 (sells below), only in the direction of the EMA200 trend."),
     "london_orb": ("London open breakout", "Forex and gold at the London open: first break of the 06:00-06:59 UTC range, once a day."),
@@ -61,6 +62,8 @@ def validate(keys, s: Settings) -> list:
         p = parse(k)
         if p is None:
             raise ValueError(f"'{k}' is not a known strategy:SYMBOL:M1|M5")
+        if p[2] == "M15":
+            raise ValueError("M15 strategies are watch-only: they can't be switched on for trading")
         if p[1] not in s.allowed_symbols:
             raise ValueError(f"{p[1]} is not in ALLOWED_SYMBOLS in .env")
         key = ":".join(p)

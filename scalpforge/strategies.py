@@ -322,7 +322,15 @@ def smc_zone(df):
     return sig, None, stop
 
 
-EXTRA_STRATEGIES = {"ny_sweep": ny_sweep, "asia_range": asia_range, "smc_zone": smc_zone}
+def band_snap(df):
+    """Mean reversion at a statistical extreme: close beyond 3 sigma of the 20-candle Bollinger band, target the
+    middle band. Rules and stop (1 ATR) are what the last walk-forward window picked on gold M15."""
+    c = df["close"]
+    mid, sd = c.rolling(20).mean(), c.rolling(20).std(ddof=0)
+    return (c < mid - 3 * sd).astype(int) - (c > mid + 3 * sd).astype(int), (mid - c).abs()
+
+
+EXTRA_STRATEGIES = {"band_snap": band_snap, "ny_sweep": ny_sweep, "asia_range": asia_range, "smc_zone": smc_zone}
 
 
 # Live-only strategies: they act INSIDE the forming candle, so the candle backtester can't run them.

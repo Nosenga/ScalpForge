@@ -20,6 +20,7 @@ import time
 from dataclasses import asdict, dataclass
 
 from . import mt5_link
+from .blues_paper import BluesPaper
 from . import notifier as tg
 from .config import STATE_DIR, Settings, kill_switch_on
 from .controls import ABSOLUTE_MAX_LOT
@@ -126,6 +127,7 @@ class BluesRunner:
         self.bot = bot
         self.cfg = load(bot.settings)
         self.engine = None
+        self.paper = BluesPaper(bot)              # the modified version, on its own R500 paper accounts
         self.state = "off"
         self.last_error = ""
         self._step_lock = threading.Lock()
@@ -195,6 +197,12 @@ class BluesRunner:
                 self.last_error = str(e)
                 self.state = "error"
                 wait = ERROR_WAIT
+            try:                                  # pretend trades only; must never disturb the loop above
+                self.paper.step()
+                self.paper.error = ""
+            except Exception as e:  # noqa: BLE001
+                self.paper.error = str(e)
+                self.paper.next_check = time.monotonic() + ERROR_WAIT
             self._stop.wait(wait)
 
     def step(self):
@@ -222,4 +230,4 @@ class BluesRunner:
     def status(self) -> dict:
         st = self.bot.live_stats().get(TAG, {})
         return {"settings": asdict(self.cfg), "state": self.state, "error": self.last_error,
-                "tag": TAG, "stats": st}
+                "tag": TAG, "stats": st, "paper": self.paper.status()}

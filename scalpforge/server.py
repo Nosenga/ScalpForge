@@ -197,6 +197,9 @@ class Handler(BaseHTTPRequestHandler):
             BOT.log("info", f"Blues Chaser basket closed from the dashboard: {len(res['closed'])} trade(s)"
                             + (f", FAILED {res['errors']}" if res["errors"] else ""))
             return self._json({"ok": True, **res})
+        elif path == "/api/blues/paper/reset":
+            BOT.blues.paper.reset()
+            BOT.log("info", "Blues Chaser paper accounts reset to R500")
         elif path == "/api/telegram/test":
             if not BOT.tg.enabled:
                 return self._json({"ok": False, "error": "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"}, 400)

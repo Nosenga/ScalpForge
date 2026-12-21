@@ -550,6 +550,18 @@
     <div class="risk-box" style="display:flex;margin-top:1rem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Expect this to lose slowly.</b> Random entries with a tiny target win most trades, but each stop costs as much as many wins, and on average every trade loses about one spread. Our earlier test of this idea on gold with real spreads was negative. Watch it on demo only. It runs only while the bot runs, TRADING_ENABLED=true and the kill switch is off; the dashboard lot cap and max trades per day apply to it. Switching it off closes its trades.</span></div>
   </section>
 
+  <section class="section glass">
+    <div class="section-head">
+      <h2 class="section-title">Modified Blues Chaser <span class="badge badge-blue" style="margin-left:.5rem">paper money</span></h2>
+      <div class="controls"><button class="btn btn-ghost" id="bpReset">Reset to R500</button></div>
+    </div>
+    <p class="text-3" style="font-size:.8125rem;margin-bottom:1rem" id="bpNote"></p>
+    <div id="bpVerdict" style="margin-bottom:1rem;font-weight:600"></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Account</th><th class="num">Balance</th><th class="num">Blown</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Avg R</th><th class="num">Total P/L</th><th>Open now</th></tr></thead><tbody id="bpAcc"></tbody></table></div>
+    <div class="label" style="margin:1rem 0 .5rem">Latest trades of the bands account</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Closed</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th>Why</th><th class="num">P/L</th><th class="num">Balance</th></tr></thead><tbody id="bpTr"></tbody></table></div>
+  </section>
+
   </div>
 
   <div class="page" data-page="aidesk" role="tabpanel">
@@ -927,7 +939,22 @@ function renderBlues(s) {
       <td class="num">${num(p.lots)}</td><td class="num mono">${esc(p.entry)}</td><td class="num mono">${esc(p.sl ?? '–')}</td>
       <td class="num ${cls(p.profit)}">${signed(p.profit)}</td></tr>`).join('')
     : '<tr><td colspan="7" class="empty">No Blues Chaser trades open</td></tr>';
+  const p = b.paper; if (!p) return;
+  const u = p.rules;
+  $('bpNote').textContent = `Two pretend R500 accounts trade ${u.symbol} at the same moments: when a 1-minute candle closes more than ${u.sigma} sigma outside its Bollinger band. One bets on the snapback, the other flips a coin. Same target ($${u.target}), stop ($${u.stop}), ${u.lot} lot, live spread and slippage. No orders are sent. A blown account starts again with R500.`;
+  $('bpVerdict').textContent = p.verdict + (p.error ? ` (problem: ${p.error})` : '');
+  $('bpAcc').innerHTML = p.accounts.map(a => `<tr><td>${esc(a.name)}</td><td class="num">R${num(a.balance)}</td><td class="num">${a.blown}</td><td class="num">${a.trades}</td>
+      <td class="num">${a.win_pct == null ? '–' : num(a.win_pct, 1) + '%'}</td><td class="num">${a.avg_r == null ? '–' : signed(a.avg_r, 3) + (a.range == null ? '' : ` ± ${num(a.range, 3)}`)}</td>
+      <td class="num ${cls(a.pnl)}">${signed(a.pnl)}</td><td>${a.open ? sideBadge(a.open.side === 1 ? 'BUY' : 'SELL') + ` <span class="mono">${esc(a.open.entry)}</span>` : '–'}</td></tr>`).join('');
+  const rec = p.accounts[0].recent;
+  $('bpTr').innerHTML = rec.length ? rec.map(t => `<tr><td>${fmtClock(t.time)}</td><td>${sideBadge(t.action)}</td><td class="num mono">${t.entry}</td><td class="num mono">${t.exit}</td><td>${esc(t.why)}</td><td class="num ${cls(t.money)}">${signed(t.money)}</td><td class="num">R${num(t.balance)}</td></tr>`).join('')
+    : '<tr><td colspan="7" class="empty">No paper trades closed yet</td></tr>';
 }
+$('bpReset').onclick = async () => {
+  if (!confirm('Start both paper accounts again at R500? This wipes their results so far.')) return;
+  try { await post('/api/blues/paper/reset'); toast('Paper accounts reset', 'success'); } catch (e) { toast(e.message, 'error'); }
+  refresh();
+};
 Object.keys(BL).forEach(id => $(id).addEventListener('input', () => { blDirty = true; $('blState').textContent = 'Unsaved changes'; }));
 $('blOn').addEventListener('change', () => { blDirty = true; $('blOnText').textContent = $('blOn').checked ? 'On (press Save)' : 'Off (press Save)'; $('blState').textContent = 'Unsaved changes'; });
 $('blReset').onclick = () => { if (blSaved) fillBlues(blSaved, (window.__lastStatus || {limits: {}}).limits.allowed_symbols); $('blState').textContent = 'Changes undone'; };

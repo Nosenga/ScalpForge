@@ -61,7 +61,7 @@ def _status() -> dict:
         "last_check": BOT.last_check, "last_eval": BOT.last_eval,
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
         "jobs": BOT.jobs, "live_stats": BOT.live_stats(), "events": list(BOT.events)[:100], "last_error": BOT.last_error,
-        "mt5": None, "account": None, "positions": [], "deals": [],
+        "mt5": None, "account": None, "positions": [], "pending": [], "deals": [],
         "blues": BOT.blues.status(),
         "ai_desk": BOT.ai_desk.status(),
         "mt5_login": mt5_link.login_info(),     # account number and server only, never the password
@@ -72,6 +72,7 @@ def _status() -> dict:
         out["account"] = acc
         out["day_start_balance"] = mt5_link.day_start_balance(acc, s)
         out["positions"] = mt5_link.positions(s)
+        out["pending"] = mt5_link.pending_orders(s)
         out["deals"] = mt5_link.today_deals(s)
         out["losses_today"] = sum(1 for d in out["deals"] if d["profit"] < 0)
     except Exception as e:  # noqa: BLE001

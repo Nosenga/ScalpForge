@@ -114,6 +114,79 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, point: float, max_hold: int = 60,
     return trades
 
 
+def run_pending(df: pd.DataFrame, sig: pd.DataFrame, point: float, order: str, offset, expiry: int = 6,
+                max_hold: int = 60, max_spread_frac: float = 1.0, spread_mult: float = 1.0,
+                spread_factor: float = 1.0, slip: float = 0.0, swap_long: float = 0.0, swap_short: float = 0.0,
+                roll=None, first_signal: int = 0, optimistic: bool = False):
+    """Same signals as run(), but entered with a pending order instead of at market.
+
+    order: "limit" (buy limit below / sell limit above the price) or "stop" (buy stop above / sell stop below).
+    offset: price distance from the quote at the open after the signal (array, one per candle).
+    The order is cancelled after `expiry` candles; while it waits, new signals are ignored (one per job, as live).
+    Fills: buys trigger on the ask, sells on the bid. Limits fill at their price (better on a gap), stops at their
+    price plus slippage (worse on a gap). Stop loss and target keep the signal's distances from the fill.
+    Inside the fill candle the order of events is unknown. Worst case (default): the stop loss counts if touched,
+    a limit order's target does not. optimistic=True: a stop order's SL inside its fill candle is ignored.
+    Returns (trades, orders placed).
+    """
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    raw_spr = df["spread"].to_numpy(float) * point * spread_factor
+    spr = raw_spr * spread_mult
+    roll_c = np.concatenate([[0.0], np.cumsum(roll)]) if roll is not None else None
+    s, sl_d, tp_d = sig["signal"].to_numpy(), sig["sl"].to_numpy(float), sig["tp"].to_numpy(float)
+    offset = np.asarray(offset, float)
+    n, trades, placed, busy_until = len(df), [], 0, -1
+    for i in np.flatnonzero(s != 0):
+        if i <= busy_until or i + 1 >= n or i < first_signal:
+            continue
+        sd, td, off = sl_d[i], tp_d[i], offset[i]
+        if not (sd > 0) or not np.isfinite(td) or td <= 0 or not (off > 0) or raw_spr[i] > max_spread_frac * sd:
+            continue
+        side, e = int(s[i]), i + 1
+        last = min(n, e + expiry)
+        placed += 1
+        ds = spr[e:last] if side == 1 else 0.0              # buys fill on the ask, sells on the bid
+        oo, hh, ll = o[e:last] + ds, h[e:last] + ds, l[e:last] + ds
+        up = (side == 1) == (order == "stop")               # does the order sit above the price?
+        price = oo[0] + off if up else oo[0] - off
+        hit = hh >= price if up else ll <= price
+        if not hit.any():
+            busy_until = last - 1
+            continue
+        k = int(np.argmax(hit))
+        f = e + k
+        fill = max(price, oo[k]) if up else min(price, oo[k])
+        entry = fill + side * slip if order == "stop" else fill
+        stop, target = entry - side * sd, entry + side * td
+        end = min(n, f + max_hold)
+        x = 0.0 if side == 1 else spr[f:end]                # closing side: bid for buys, ask for sells
+        xo, xh, xl, xc = o[f:end] + x, h[f:end] + x, l[f:end] + x, c[f:end] + x
+        hit_sl = xl <= stop if side == 1 else xh >= stop
+        hit_tp = xh >= target if side == 1 else xl <= target
+        if order == "limit":
+            hit_tp[0] = False
+        elif optimistic:
+            hit_sl[0] = False
+        any_hit = hit_sl | hit_tp
+        if any_hit.any():
+            m = int(np.argmax(any_hit))
+            if hit_sl[m]:
+                px = stop if m == 0 else (min(stop, xo[m]) if side == 1 else max(stop, xo[m]))
+                px, reason = px - side * slip, "sl"
+            else:
+                px, reason = target, "tp"
+        else:
+            m = end - f - 1
+            px, reason = xc[m] - side * slip, "time"
+        j = f + m
+        pnl = (px - entry) * side
+        if roll_c is not None:
+            pnl += (roll_c[j + 1] - roll_c[f + 1]) * (swap_long if side == 1 else swap_short)
+        trades.append(Trade(f, j, side, pnl / sd, reason, int(i)))
+        busy_until = j
+    return trades, placed
+
+
 def stats(trades, df: pd.DataFrame = None) -> dict:
     if not trades:
         return {"trades": 0, "win_pct": 0.0, "total_r": 0.0, "avg_r": 0.0, "pf": 0.0, "t": 0.0,

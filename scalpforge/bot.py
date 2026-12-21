@@ -10,6 +10,8 @@ Every POLL_SECONDS, for each entry in STRATEGIES ("strategy:SYMBOL:TF"):
 4. A signal becomes a market order only if risk_guard allows it (kill switch,
    TRADING_ENABLED, DEMO, lot cap, max positions, daily loss, SL, spread).
    Otherwise it is logged as "watch" so you can see what it would have done.
+   With "Entry orders" set to limit or stop on the dashboard, it places a pending
+   order instead (buy/sell limit or stop, with SL, TP and an expiry).
 5. Open ScalpForge trades older than the backtest's max hold are closed, as in
    the backtest.
 6. If today's loss reaches MAX_DAILY_LOSS_PERCENT, the kill switch is turned on
@@ -34,7 +36,7 @@ from .blues import TAG as BLUES_TAG, BluesRunner
 from strategies.ai_desk import AIDeskRunner
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
-from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES, signals, touch_levels, touch_signal
+from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES, atr, signals, touch_levels, touch_signal
 
 TF_MINUTES = {"M1": 1, "M5": 5}
 
@@ -87,6 +89,7 @@ class Bot:
         self.last_refusal = {}            # reason -> time, so Telegram is not spammed
         self.last_check = None            # heartbeat: when the loop last finished a pass
         self.last_eval = {}               # job -> {"candle": ..., "result": ...}
+        self.pendings = {}                # ticket -> our waiting limit/stop order (see _pending_check)
         self.touch_fired = {}             # touch job -> forming candle it already acted on
         self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
@@ -161,6 +164,8 @@ class Bot:
         tp = f"{c.tp_pips:g} pips" if c.tp_pips else "strategy exit"
         msg = (f"Trade settings changed: lot {c.lot} (cap {c.lot_cap}), max {c.max_open} open, "
                f"{c.max_trades_day} trades/day, take profit {tp}"
+               + (f", entry {c.entry_type} orders {c.entry_atr:g} ATR away, {c.entry_expiry} candles"
+                  if c.entry_type != "market" else ", entry at market")
                + (", SPREAD CHECKS OFF" if c.ignore_spread else ""))
         self.log("info", msg)
         self.tg.send(tg.plain("⚙️", msg))
@@ -193,6 +198,7 @@ class Bot:
         self._stop.set()
         self.running = False
         self.log("info", f"Bot stopped ({reason})")
+        self._cancel_pendings("bot stopped")     # nobody would watch their time exit once filled
         self.tg.send(tg.plain("⏸", f"Stopped: {reason}"))
 
     def kill(self, reason: str = "Kill switch pressed"):
@@ -200,6 +206,7 @@ class Bot:
         try:
             res = mt5_link.close_all(self.settings)
             msg = (f"{reason}: closed {len(res['closed'])} position(s)"
+                   + (f", cancelled {len(res['cancelled'])} waiting order(s)" if res.get("cancelled") else "")
                    + (f", failed {res['errors']}" if res["errors"] else ""))
             self.log("kill", msg)
         except Exception as e:  # noqa: BLE001
@@ -230,6 +237,7 @@ class Bot:
             if loss >= s.max_daily_loss_pct:
                 self.kill(f"Daily loss stop ({loss:.2f}% >= {s.max_daily_loss_pct}%)")
         self._watch_closes(acc)
+        self._pending_check()
         self._time_exits()
         self._rates_cache = {}           # many jobs share a symbol: fetch each symbol/timeframe once per pass
         self._paper_check()
@@ -275,6 +283,57 @@ class Bot:
                 self.tg.send(tg.closed(p["our_symbol"], p["action"], p["entry"], info["price"], r,
                                        info["profit"], acc["currency"], info["reason"]))
         self.open_pos = now
+
+    # ------------------------------------------------------------ limit / stop orders
+    def _cancel_pendings(self, why, keep=lambda o: False):
+        """Cancel ScalpForge's waiting orders (except the ones keep() likes) and say so in the log."""
+        try:
+            for o in mt5_link.pending_orders(self.settings):
+                if keep(o):
+                    continue
+                ok = mt5_link.cancel_order(o["ticket"])
+                if ok:
+                    self.pendings.pop(o["ticket"], None)
+                self.log("info" if ok else "error", f"{o['action']} {o['kind']} {o['our_symbol']} @ {o['entry']} "
+                                                    f"{'cancelled' if ok else 'could NOT be cancelled'} ({why})")
+        except Exception as e:  # noqa: BLE001
+            self.log("error", f"Cancelling waiting orders failed: {e}")
+
+    def _pending_check(self):
+        """Notice waiting orders that filled, expired or are no longer wanted."""
+        waiting = {o["ticket"]: o for o in mt5_link.pending_orders(self.settings)}
+        for t, o in list(self.pendings.items()):
+            if t in waiting:
+                continue
+            p = (self.open_pos or {}).get(t)
+            if p is None and mt5_link.closed_info(t):      # filled AND closed between two checks
+                p = dict(o)
+                self.open_pos = {**(self.open_pos or {}), t: p}      # _watch_closes reports the close next pass
+            elif p is None and o.get("missing", 0) < 2:    # MT5's order/position/history lists can lag a moment
+                o["missing"] = o.get("missing", 0) + 1
+                continue
+            del self.pendings[t]
+            if p is None:
+                self.log("info", f"{o['job']} {o['action']} {o['kind']} @ {o['entry']} was not filled: expired or cancelled")
+                continue
+            sign = 1 if o["action"] == "BUY" else -1
+            slip = round((p["entry"] - o["entry"]) * sign, o["digits"])
+            self.log("order", f"{o['job']} {o['action']} {o['kind']} FILLED {o['lots']} @ {p['entry']} SL {p['sl']} TP {p['tp']}"
+                              + (f" (slippage {slip:+g})" if slip else ""), ticket=t, job=o["job"], slip=slip)
+            self.tg.send(tg.opened(o["job"], o["action"], o["lots"], p["entry"], p["sl"], p["tp"], f"{o['kind']} order filled"))
+        if not waiting:
+            return
+        if kill_switch_on():
+            return self._cancel_pendings("kill switch on")
+        now, keys = _now(), {j["key"] for j in self.jobs if not j.get("watch")}
+        for t, o in waiting.items():
+            mine = self.pendings.get(t)
+            why = ("left over from before a restart" if mine is None else
+                   "strategy switched off" if mine["job"] not in keys else
+                   "entry orders changed on the dashboard" if mine["kind"] != self.controls.entry_type else
+                   "expired" if now >= mine["until"] else None)
+            if why:
+                self._cancel_pendings(why, keep=lambda x, t=t: x["ticket"] != t)
 
     def _time_exits(self):
         now = _now()
@@ -439,7 +498,7 @@ class Bot:
             if p_win < self.ml["threshold"]:
                 self.log("skip", f"{job['key']} {action}: ML score {p_win:.2f} below {self.ml['threshold']:.2f}")
                 return
-        self._enter(job, action, float(sig["sl"]), float(sig["tp"]), meta, p_win, {})
+        self._enter(job, action, float(sig["sl"]), float(sig["tp"]), meta, p_win, {}, atr_now=float(atr(df).iloc[-1]))
 
     def _run_touch(self, job):
         """Enter-on-touch breakout: checked every poll while the candle forms, at most once per candle."""
@@ -458,6 +517,8 @@ class Bot:
         self.last_bar[job["key"]] = forming
         if self.touch_fired.get(job["key"]) == forming:
             return
+        if self.controls.entry_type == "stop" and not job.get("watch"):
+            return self._rest_at_level(job, forming, done, candle)
         lv = touch_levels(done)
         q = mt5_link.tick(job["symbol"], s)
         side = touch_signal(lv, q["bid"])
@@ -478,7 +539,27 @@ class Bot:
         self._enter(job, action, sl, p["rr"] * sl, meta, None,
                     {"level": level, "late": late}, note=f"break of {level:.{d}f}, {late:+.{d}f} past it")
 
-    def _enter(self, job, action, sl_dist, tp_default, meta, p_win, extra, note=""):
+    def _rest_at_level(self, job, forming, done, candle):
+        """donchian_touch with stop orders: once per candle, leave a buy/sell stop AT the 20-candle high/low.
+        Only the nearer armed side is placed (one order per symbol per strategy); it lasts for that candle."""
+        self.touch_fired[job["key"]] = forming
+        for t, o in list(self.pendings.items()):           # last candle's order, if the broker has not expired it yet
+            if o["job"] == job["key"]:
+                self._cancel_pendings("new candle, new level", keep=lambda x, t=t: x["ticket"] != t)
+        lv, p = touch_levels(done), job["params"]
+        bid = mt5_link.tick(job["symbol"], self.settings)["bid"]
+        sides = [(lv["up"] - bid, "BUY", lv["up"])] * lv["armed_up"] + [(bid - lv["dn"], "SELL", lv["dn"])] * lv["armed_dn"]
+        sides = sorted(x for x in sides if x[0] > 0)
+        if not sides:
+            self.last_eval[job["key"]] = {"candle": candle, "result": "no stop order (not armed, or already past the level)"}
+            return
+        _, action, level = sides[0]
+        meta = mt5_link.symbol_meta(job["symbol"], self.settings)
+        self.last_eval[job["key"]] = {"candle": candle, "result": f"{action} stop at {level:.{meta['digits']}f}"}
+        sl = p["sl_atr"] * lv["atr"]
+        self._enter(job, action, sl, p["rr"] * sl, meta, None, {}, level=level)
+
+    def _enter(self, job, action, sl_dist, tp_default, meta, p_win, extra, note="", atr_now=None, level=None):
         """Shared order path: pip-target override, spread check, trading switch, risk guard, logging."""
         s, p = self.settings, job["params"]
         sig = {"sl": sl_dist, "tp": tp_default}
@@ -507,9 +588,24 @@ class Bot:
                 self.log("skip", f"{job['key']} {action}: the minimum lot would risk {money:.2f} at this stop, "
                                  f"more than {c.risk_pct:g}% of equity")
                 return
-        res = mt5_link.place_order(job["symbol"], action, lot, float(sig["sl"]), tp_dist, s,
-                                   comment=self._tag(job), controls=c)
-        if res["success"]:
+        pending = c.entry_type != "market" and (level is not None or atr_now)
+        if pending:
+            candles = 1 if level is not None else c.entry_expiry
+            minutes = candles * TF_MINUTES[job["tf"]]
+            res = mt5_link.place_pending(job["symbol"], action, c.entry_type, lot, float(sig["sl"]), tp_dist, minutes, s,
+                                         comment=self._tag(job), controls=c, level=level,
+                                         distance=None if level is not None else c.entry_atr * atr_now)
+        else:
+            res = mt5_link.place_order(job["symbol"], action, lot, float(sig["sl"]), tp_dist, s,
+                                       comment=self._tag(job), controls=c)
+        if res["success"] and pending:
+            self.pendings[res["ticket"]] = {
+                "job": job["key"], "action": action, "kind": res["kind"], "entry": res["price"], "sl": res["sl"],
+                "tp": res["tp"], "lots": res["lots"], "digits": meta["digits"], "our_symbol": job["symbol"],
+                "comment": self._tag(job), "until": _now() + timedelta(minutes=minutes)}
+            self.log("pending", f"{job['key']} {action} {res['kind']} {res['lots']} waiting @ {res['price']} SL {res['sl']} "
+                                f"TP {res['tp']}, expires in {minutes:g} min")
+        elif res["success"]:
             sign = 1 if action == "BUY" else -1
             slip = round((res["price"] - res["quote"]) * sign, meta["digits"]) if res.get("quote") else None
             self.log("order", f"{job['key']} {action} {res['lots']} @ {res['price']} SL {res['sl']} TP {res['tp']}"

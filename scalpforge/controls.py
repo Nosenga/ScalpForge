@@ -12,6 +12,10 @@ so they survive restarts.
                       silver and NAS100 risk the same money). 0 = use the fixed lot.
                       Still capped by the lot cap; a trade whose minimum lot would risk
                       more than this is skipped, never rounded up.
+    entry_type        "market" (enter at once), "limit" (buy limit below / sell limit above the
+                      price) or "stop" (buy stop above / sell stop below the price)
+    entry_atr         how far from the price the limit/stop order goes, in ATRs
+    entry_expiry      candles before an unfilled limit/stop order is cancelled
 
 The dashboard can only move these INSIDE the hard limits from .env, which it
 cannot change: lot_cap <= MAX_LOT, max_open <= MAX_POSITIONS. Demo-only, the
@@ -32,6 +36,9 @@ ABSOLUTE_MAX_LOT = 1.0
 MAX_TRADES_DAY = 100
 MAX_TP_PIPS = 5000
 MAX_RISK_PCT = 5.0
+ENTRY_TYPES = ("market", "limit", "stop")
+MAX_ENTRY_ATR = 3.0
+MAX_ENTRY_EXPIRY = 50
 _lock = threading.Lock()
 
 
@@ -43,6 +50,9 @@ class Controls:
     max_trades_day: int = 10
     tp_pips: float = 0.0
     risk_pct: float = 0.0
+    entry_type: str = "market"
+    entry_atr: float = 0.5
+    entry_expiry: int = 12
     ignore_spread: bool = False      # dashboard opt-in: skip every spread check (costs are still paid)
 
 
@@ -75,6 +85,15 @@ def validate(data: dict, s: Settings) -> Controls:
     ign = data.get("ignore_spread", False)
     if not isinstance(ign, bool):
         raise ValueError("ignore_spread must be true or false")
+    etype = data.get("entry_type", "market")
+    if etype not in ENTRY_TYPES:
+        raise ValueError("Entry type must be market, limit or stop")
+    eatr = round(num("entry_atr", float), 2) if "entry_atr" in data else 0.5
+    eexp = num("entry_expiry", int) if "entry_expiry" in data else 12
+    if not 0.05 <= eatr <= MAX_ENTRY_ATR:
+        raise ValueError(f"Order distance must be between 0.05 and {MAX_ENTRY_ATR:g} ATR")
+    if not 1 <= eexp <= MAX_ENTRY_EXPIRY:
+        raise ValueError(f"Order expiry must be between 1 and {MAX_ENTRY_EXPIRY} candles")
     if not 0.01 <= lot_cap <= h["max_lot"]:
         raise ValueError(f"Lot cap must be between 0.01 and {h['max_lot']} (MAX_LOT in .env)")
     if not 0.01 <= lot <= lot_cap:
@@ -88,7 +107,7 @@ def validate(data: dict, s: Settings) -> Controls:
     if not (risk == risk and 0 <= risk <= MAX_RISK_PCT):
         raise ValueError(f"Risk per trade must be 0 (fixed lot) to {MAX_RISK_PCT}%")
     return Controls(lot=lot, lot_cap=lot_cap, max_open=max_open, max_trades_day=trades, tp_pips=tp, risk_pct=risk,
-                    ignore_spread=ign)
+                    ignore_spread=ign, entry_type=etype, entry_atr=eatr, entry_expiry=eexp)
 
 
 def load(s: Settings) -> Controls:
@@ -112,6 +131,13 @@ def load(s: Settings) -> Controls:
         c.ignore_spread = c.ignore_spread is True
     except (TypeError, ValueError):
         c.risk_pct = 0.0
+    try:
+        ok = c.entry_type in ENTRY_TYPES and 0.05 <= float(c.entry_atr) <= MAX_ENTRY_ATR \
+            and 1 <= int(c.entry_expiry) <= MAX_ENTRY_EXPIRY
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        c.entry_type, c.entry_atr, c.entry_expiry = "market", 0.5, 12
     return c
 
 

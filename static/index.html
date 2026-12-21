@@ -44,7 +44,7 @@
   .ev .t { color:var(--text-3); flex:none; }
   .ev .k { flex:none; min-width:4.5rem; font-weight:700; text-transform:uppercase; }
   .k-order,.k-exit{color:var(--green)} .k-error,.k-kill,.k-refused{color:var(--red)}
-  .k-watch,.k-warn,.k-skip,.k-paper,.k-paper_exit{color:var(--yellow)} .k-info{color:var(--blue)}
+  .k-pending,.k-watch,.k-warn,.k-skip,.k-paper,.k-paper_exit{color:var(--yellow)} .k-info{color:var(--blue)}
   .kv { display:grid; grid-template-columns:7.5rem minmax(0,1fr); gap:.6rem 1rem; font-size:.8125rem; }
   .kv span:nth-child(odd) { color:var(--text-3); }
   .kv span:nth-child(even) { text-align:right; }
@@ -422,6 +422,10 @@
       <span class="text-3" style="font-size:.8125rem">ScalpForge trades only (magic 880088)</span>
     </div>
     <div class="table-wrap"><table class="table"><thead><tr><th>Opened</th><th>Ticket</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Stop loss</th><th class="num">Take profit</th><th class="num">P/L</th></tr></thead><tbody id="pos"></tbody></table></div>
+    <div id="pendBox" style="display:none;margin-top:1rem">
+      <div class="label" style="margin-bottom:.5rem">Waiting orders (not filled yet)</div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Expires</th><th>Ticket</th><th>Symbol</th><th>Order</th><th class="num">Lots</th><th class="num">Price</th><th class="num">Stop loss</th><th class="num">Take profit</th></tr></thead><tbody id="pend"></tbody></table></div>
+    </div>
   </section>
 
   <!-- Closed today -->
@@ -498,6 +502,9 @@
       <div><label class="label" for="cCap">Lot cap</label><input class="input mono" id="cCap" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hCap"></div></div>
       <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="ctl-hint" id="hOpen"></div></div>
       <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="ctl-hint">counted from 00:00 UTC (02:00 your time)</div></div>
+      <div><label class="label" for="cEntry">Entry orders</label><select class="input" id="cEntry"><option value="market">Market (enter at once)</option><option value="limit">Limit (wait for a better price)</option><option value="stop">Stop (wait for the move to continue)</option></select><div class="ctl-hint" id="hEntry"></div></div>
+      <div class="pend-only"><label class="label" for="cEAtr">Order distance (ATR)</label><input class="input mono" id="cEAtr" type="number" min="0.05" max="3" step="0.05"><div class="ctl-hint">how far from the price the order waits; 1 ATR = one average candle</div></div>
+      <div class="pend-only"><label class="label" for="cEExp">Order expiry (candles)</label><input class="input mono" id="cEExp" type="number" min="1" max="50" step="1"><div class="ctl-hint">cancelled if not filled by then. A waiting order counts as an open trade</div></div>
     </div>
     <label class="bl-switch" style="margin:.25rem 0 .75rem"><input type="checkbox" id="cSpread"> Ignore the spread (take trades even when the spread is wide)</label>
     <div class="risk-box ctl-warn" id="spreadWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Spread checks are off.</b> Every trade still pays the spread the moment it opens. With a small pip target the spread can be most of the target (BTC: about $39 spread vs a 50-pip / $50 target), so trades start deep in the red. Demo only, stop loss and every other limit still apply.</span></div>
@@ -747,6 +754,11 @@ async function refresh() {
     ['Symbols', `<span class="mono">${esc(L.allowed_symbols.join(', '))}</span>`],
   ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
 
+  const pend = s.pending || [];
+  $('pendBox').style.display = pend.length ? '' : 'none';
+  $('pend').innerHTML = pend.map(o => `<tr><td>${o.expires ? fmtClock(o.expires) : '–'}</td><td class="mono">${o.ticket}</td><td class="mono">${esc(o.symbol)}</td>
+      <td>${sideBadge(o.action)} ${esc(o.kind)}</td><td class="num">${o.lots}</td><td class="num">${o.entry}</td>
+      <td class="num text-red">${o.sl ?? '–'}</td><td class="num text-green">${o.tp ?? '–'}</td></tr>`).join('');
   $('pos').innerHTML = s.positions.length ? s.positions.map(p => `<tr class="content-fade-in"><td>${fmtClock(p.opened)}</td><td class="mono">${p.ticket}</td><td class="mono">${esc(p.symbol)}</td>
       <td>${sideBadge(p.action)}</td><td class="num">${p.lots}</td><td class="num">${p.entry}</td>
       <td class="num text-red">${p.sl ?? '–'}</td><td class="num text-green">${p.tp ?? '–'}</td>
@@ -792,11 +804,14 @@ async function loadBacktest() {
 $('btFilter').onchange = renderBacktest;
 
 // ---- trade settings form
-const CTL = {cTp: 'tp_pips', cLot: 'lot', cRisk: 'risk_pct', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day'};
+const CTL = {cTp: 'tp_pips', cLot: 'lot', cRisk: 'risk_pct', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day', cEAtr: 'entry_atr', cEExp: 'entry_expiry'};
+const ENTRY_HINT = {market: 'buys and sells at the current price', limit: 'buy limit below the price, sell limit above it', stop: 'buy stop above the price, sell stop below it. The gold touch strategy leaves its stop order at the 20-candle high/low'};
 let ctlSaved = null, ctlDirty = false;
-function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; $('cSpread').checked = !!c.ignore_spread; ctlDirty = false; ctlWarn(); }
-$('cSpread').addEventListener('change', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); });
-function ctlWarn() { $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; $('spreadWarn').style.display = $('cSpread').checked ? 'flex' : 'none'; }
+function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; $('cSpread').checked = !!c.ignore_spread; $('cEntry').value = c.entry_type || 'market'; ctlDirty = false; ctlWarn(); }
+['cSpread', 'cEntry'].forEach(id => $(id).addEventListener('change', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); }));
+function ctlWarn() {
+  $('hEntry').textContent = ENTRY_HINT[$('cEntry').value]; document.querySelectorAll('.pend-only').forEach(e => e.style.display = $('cEntry').value === 'market' ? 'none' : '');
+  $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; $('spreadWarn').style.display = $('cSpread').checked ? 'flex' : 'none'; }
 function ctlHints(s) {
   const h = s.hard_limits, pips = Object.entries(s.pip_sizes || {}).filter(([, v]) => v).map(([k, v]) => `1 pip on ${k} = ${v}`).join(' · ');
   $('hTp').textContent = '0 = strategy exit' + (pips ? ' · ' + pips : '');
@@ -809,7 +824,7 @@ Object.keys(CTL).forEach(id => $(id).addEventListener('input', () => { ctlDirty 
 $('ctlReset').onclick = () => { if (ctlSaved) fillControls(ctlSaved); $('ctlState').textContent = 'Changes undone'; };
 $('ctlSave').onclick = async () => {
   const body = {}; for (const [id, k] of Object.entries(CTL)) body[k] = $(id).value === '' ? null : Number($(id).value);
-  body.ignore_spread = $('cSpread').checked;
+  body.ignore_spread = $('cSpread').checked; body.entry_type = $('cEntry').value;
   const btn = $('ctlSave'); btn.disabled = true;
   try {
     const r = await fetch('/api/controls', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});

@@ -26,6 +26,7 @@ from .config import Settings, set_kill_switch
 
 DEVIATION_POINTS = 10
 TRADE_RETCODE_DONE = 10009
+TRADE_RETCODE_PLACED = 10008
 PROBE_SYMBOLS = ("EURUSD", "XAUUSD", "BTCUSD")
 DEFAULT_OFFSET_HOURS = 2
 _probe_seen = {}
@@ -269,6 +270,24 @@ def positions(s: Settings, only_ours: bool = True) -> list:
     return out
 
 
+def pending_orders(s: Settings) -> list:
+    """ScalpForge's limit/stop orders still waiting at the broker (magic number)."""
+    mt5 = connect()
+    kinds = {mt5.ORDER_TYPE_BUY_LIMIT: ("BUY", "limit"), mt5.ORDER_TYPE_SELL_LIMIT: ("SELL", "limit"),
+             mt5.ORDER_TYPE_BUY_STOP: ("BUY", "stop"), mt5.ORDER_TYPE_SELL_STOP: ("SELL", "stop")}
+    out = []
+    for o in mt5.orders_get() or ():
+        if o.magic != s.magic or o.type not in kinds:
+            continue
+        action, kind = kinds[o.type]
+        out.append({"ticket": o.ticket, "symbol": o.symbol, "our_symbol": our_symbol(o.symbol, s),
+                    "action": action, "kind": kind, "lots": float(o.volume_current), "entry": float(o.price_open),
+                    "sl": float(o.sl) or None, "tp": float(o.tp) or None, "comment": o.comment,
+                    "placed": _utc(o.time_setup, s).isoformat(),
+                    "expires": _utc(o.time_expiration, s).isoformat() if o.time_expiration else None})
+    return out
+
+
 def _utc(server_ts: int, s: Settings) -> datetime:
     """MT5 stamps positions and deals in broker server time; convert to real UTC."""
     if getattr(s, "server_clock", "fixed") == "ny_close":
@@ -347,6 +366,92 @@ def _filling(mt5, flags: int) -> int:
     return mt5.ORDER_FILLING_RETURN
 
 
+def _guard(symbol, action, lot, price, sl, spread_pts, meta, s, comment, controls):
+    """risk_guard for market and pending orders alike. Returns a refusal dict, or None when allowed.
+    Waiting limit/stop orders count as open trades, since each may fill at any moment."""
+    acc = account()
+    waiting = pending_orders(s)
+    decision = risk_guard.check_order(
+        symbol=symbol, action=action, lot=lot, price=price, stop_loss=sl,
+        spread_points=spread_pts, point=meta["point"], account=acc,
+        open_positions=positions(s) + waiting, day_start_balance=day_start_balance(acc, s), settings=s,
+        controls=controls, trades_today=trades_today(s) + len(waiting) if controls is not None else 0, tag=comment,
+        losses_today=losing_trades_today(s) if s.max_losing_trades_day > 0 else 0)
+    if decision:
+        return None
+    if decision.trip_kill_switch:
+        set_kill_switch(True, decision.reason)
+    return {"success": False, "reason": decision.reason}
+
+
+def pending_request(mt5, symbol: str, action: str, kind: str, lot: float, sl_distance: float, tp_distance,
+                    expiry_minutes: float, s: Settings, comment: str, distance=None, level=None) -> dict:
+    """Build a limit/stop order. Price: `distance` away from the live quote, or `level` (a chart/bid price;
+    a buy stop there gets the spread added, because buys trigger on the ask). Raises ValueError if impossible."""
+    meta = symbol_meta(symbol, s)
+    sym, d = meta["broker"], meta["digits"]
+    t = mt5.symbol_info_tick(sym)
+    if t is None:
+        raise ValueError(f"No price for {sym}")
+    action = action.upper()
+    if action not in ("BUY", "SELL") or kind not in ("limit", "stop"):
+        raise ValueError(f"Unknown order {action} {kind}")
+    sign = 1 if action == "BUY" else -1
+    quote = t.ask if sign == 1 else t.bid
+    away = sign if kind == "stop" else -sign              # +1: the order sits above the price
+    if level is not None:
+        price = level + (t.ask - t.bid if sign == 1 else 0)
+    else:
+        price = quote + away * float(distance)
+    price = round(price, d)
+    if (price - quote) * away <= meta["stops_level"] * meta["point"]:
+        raise ValueError(f"{action} {kind} at {price} is too close to the price ({quote}) or already passed")
+    typ = {("BUY", "limit"): mt5.ORDER_TYPE_BUY_LIMIT, ("SELL", "limit"): mt5.ORDER_TYPE_SELL_LIMIT,
+           ("BUY", "stop"): mt5.ORDER_TYPE_BUY_STOP, ("SELL", "stop"): mt5.ORDER_TYPE_SELL_STOP}[action, kind]
+    req = {"action": mt5.TRADE_ACTION_PENDING, "symbol": sym, "volume": float(lot), "type": typ, "price": price,
+           "sl": float(round(price - sign * sl_distance, d)),
+           "tp": float(round(price + sign * tp_distance, d)) if tp_distance else 0.0,
+           "magic": s.magic, "comment": comment[:31], "type_filling": mt5.ORDER_FILLING_RETURN,
+           "type_time": mt5.ORDER_TIME_GTC}
+    info = mt5.symbol_info(sym)
+    if int(getattr(info, "expiration_mode", 0)) & 4:      # broker cancels it by itself, even if ScalpForge is off
+        now = datetime.now(timezone.utc).timestamp() + server_offset_hours(s) * 3600
+        req["type_time"] = mt5.ORDER_TIME_SPECIFIED
+        req["expiration"] = int(now + expiry_minutes * 60)
+    req_info = {"quote": quote, "spread_pts": (t.ask - t.bid) / meta["point"], "meta": meta}
+    return {"request": req, **req_info}
+
+
+def place_pending(symbol: str, action: str, kind: str, lot: float, sl_distance: float, tp_distance: Optional[float],
+                  expiry_minutes: float, s: Settings, comment: str = "ScalpForge", controls=None,
+                  distance: Optional[float] = None, level: Optional[float] = None) -> dict:
+    """Buy/sell limit or stop order with SL, TP and an expiry. Same risk guard as market orders. Never raises
+    on refusal."""
+    mt5 = connect()
+    try:
+        b = pending_request(mt5, symbol, action, kind, lot, sl_distance, tp_distance, expiry_minutes, s, comment,
+                            distance, level)
+    except ValueError as e:
+        return {"success": False, "reason": str(e)}
+    r = b["request"]
+    refused = _guard(symbol, action, lot, r["price"], r["sl"], b["spread_pts"], b["meta"], s, comment, controls)
+    if refused:
+        return refused
+    result = mt5.order_send(r)
+    if result is None:
+        return {"success": False, "reason": f"order_send failed: {mt5.last_error()}"}
+    if result.retcode not in (TRADE_RETCODE_DONE, TRADE_RETCODE_PLACED):
+        return {"success": False, "reason": f"Broker rejected: {result.retcode} {result.comment}"}
+    return {"success": True, "ticket": result.order, "price": r["price"], "symbol": r["symbol"], "action": action.upper(),
+            "kind": kind, "lots": float(lot), "sl": r["sl"], "tp": r["tp"] or None}
+
+
+def cancel_order(ticket: int) -> bool:
+    mt5 = connect()
+    r = mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": int(ticket)})
+    return r is not None and r.retcode == TRADE_RETCODE_DONE
+
+
 def place_order(symbol: str, action: str, lot: float, sl_distance: float,
                 tp_distance: Optional[float], s: Settings, comment: str = "ScalpForge",
                 controls=None) -> dict:
@@ -365,17 +470,9 @@ def place_order(symbol: str, action: str, lot: float, sl_distance: float,
     tp = round(price + sign * tp_distance, d) if tp_distance else 0.0
     spread_pts = (tick.ask - tick.bid) / meta["point"]
 
-    acc = account()
-    decision = risk_guard.check_order(
-        symbol=symbol, action=action, lot=lot, price=price, stop_loss=sl,
-        spread_points=spread_pts, point=meta["point"], account=acc,
-        open_positions=positions(s), day_start_balance=day_start_balance(acc, s), settings=s,
-        controls=controls, trades_today=trades_today(s) if controls is not None else 0, tag=comment,
-        losses_today=losing_trades_today(s) if s.max_losing_trades_day > 0 else 0)
-    if not decision:
-        if decision.trip_kill_switch:
-            set_kill_switch(True, decision.reason)
-        return {"success": False, "reason": decision.reason}
+    refused = _guard(symbol, action, lot, price, sl, spread_pts, meta, s, comment, controls)
+    if refused:
+        return refused
 
     result = mt5.order_send({
         "action": mt5.TRADE_ACTION_DEAL, "symbol": sym, "volume": float(lot),
@@ -410,11 +507,13 @@ def close_position(p: dict, s: Settings, comment: str = "ScalpForge close") -> b
 
 
 def close_all(s: Settings) -> dict:
-    """Close every open ScalpForge position (magic number) at market."""
-    closed, errors = [], []
+    """Cancel every waiting ScalpForge order, then close every open position (magic number) at market."""
+    closed, errors, cancelled = [], [], []
+    for o in pending_orders(s):          # first, so none of them can fill while the positions are closing
+        (cancelled if cancel_order(o["ticket"]) else errors).append(o["ticket"])
     for p in positions(s):
         (closed if close_position(p, s, "ScalpForge kill") else errors).append(p["ticket"])
-    return {"closed": closed, "errors": errors}
+    return {"closed": closed, "errors": errors, "cancelled": cancelled}
 
 
 # ---------------------------------------------------------------- thread safety
@@ -438,6 +537,6 @@ def _locked(fn):
 
 for _name in ("connect", "server_offset_hours", "symbol_meta", "tick", "rates", "account", "positions",
               "day_start_balance", "today_deals", "trades_today", "losing_trades_today", "closed_info", "place_order", "close_position",
-              "close_all", "find_symbols"):
+              "close_all", "find_symbols", "pending_orders", "place_pending", "cancel_order"):
     if _name in globals():
         globals()[_name] = _locked(globals()[_name])

@@ -270,6 +270,7 @@ The **Trade settings** panel changes these without a restart. They are saved in 
 | Lot cap | Largest order the bot may send | `MAX_LOT` in `.env`, and never above 1.0 |
 | Max open trades | Open at once (one per symbol) | `MAX_POSITIONS` in `.env` |
 | Max trades per day | New entries since 00:00 UTC | 100 |
+| Entry orders | `Market` (default), `Limit` (buy limit below / sell limit above the price) or `Stop` (buy stop above / sell stop below). Each has a stop loss, a target and an expiry. A waiting order counts as an open trade; pausing the bot or the kill switch cancels it. Watch-only jobs, Blues Chaser and AI Desk keep market entries. Backtest: `reports/pending_orders.md` | distance 0.05-3 ATR, expiry 1-50 candles |
 
 A pip target replaces the exit that was backtested, so live results can differ from the reports. The stop loss always comes from the strategy. The dashboard can't change DEMO-only, the daily loss stop, the spread filter or the kill switch. To allow bigger lots, raise `MAX_LOT` in `.env` and restart.
 

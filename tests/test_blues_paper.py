@@ -70,3 +70,9 @@ def test_m15_can_be_watched_but_not_traded():
     assert ss.parse("band_snap:XAUUSD:M15")
     with pytest.raises(ValueError):
         ss.validate(["rsi2_trend:XAUUSD:M15"], NS(allowed_symbols=["XAUUSD"]))
+
+
+def test_keep_awake_respects_opt_out(monkeypatch):
+    from scalpforge import keep_awake
+    monkeypatch.setenv("SCALPFORGE_ALLOW_SLEEP", "1")
+    assert keep_awake.hold() is False and keep_awake.release() is False

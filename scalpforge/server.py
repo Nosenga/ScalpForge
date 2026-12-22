@@ -220,8 +220,15 @@ def _watchdog():
     from datetime import datetime, timezone
     from . import notifier
     warned = False
+    last = time.time()
     while True:
         time.sleep(30)
+        gap, last = time.time() - last, time.time()
+        if gap > 120:                 # this thread slept far longer than 30 s: the whole PC was asleep
+            BOT.log("warn", f"The PC was asleep for about {gap / 60:.0f} min: ScalpForge was frozen and "
+                            "missed any signals in that time (not an MT5 or bot fault)")
+            BOT.last_check = None     # don't also report a stuck loop; the next pass sets it again
+            continue
         if not BOT.running or BOT.last_check is None:
             continue
         stale = (datetime.now(timezone.utc) - BOT.last_check).total_seconds()

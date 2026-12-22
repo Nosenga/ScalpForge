@@ -216,6 +216,15 @@ class Bot:
 
     # ------------------------------------------------------------ loop
     def _loop(self):
+        from . import keep_awake
+        if keep_awake.hold():
+            self.log("info", "Keeping the PC awake while the bot runs (closing the lid or the power button still sleeps it)")
+        try:
+            self._loop_body()
+        finally:
+            keep_awake.release()
+
+    def _loop_body(self):
         while not self._stop.is_set():
             try:
                 self._tick()

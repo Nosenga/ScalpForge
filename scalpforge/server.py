@@ -204,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
             if not BOT.tg.enabled:
                 return self._json({"ok": False, "error": "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"}, 400)
             from . import notifier
-            BOT.tg.send(notifier.plain("🔔", "Test alert from the ScalpForge dashboard"))
+            BOT.tg.send(notifier.plain("🔔", "Test alert from the ScalpForge dashboard"), kind="activity")
         elif path == "/api/bot/start":
             BOT.start()
         elif path == "/api/bot/stop":
@@ -234,7 +234,7 @@ def _watchdog():
         stale = (datetime.now(timezone.utc) - BOT.last_check).total_seconds()
         if stale > 180 and not warned:
             BOT.log("error", f"Bot loop has not finished a check for {stale / 60:.0f} min (MT5 not answering?)")
-            BOT.tg.send(notifier.plain("⚠️", f"Bot loop stuck for {stale / 60:.0f} min. Check MT5 and restart ScalpForge."))
+            BOT.tg.send(notifier.plain("⚠️", f"Bot loop stuck for {stale / 60:.0f} min. Check MT5 and restart ScalpForge."), kind="warning")
             warned = True
         elif stale <= 180 and warned:
             BOT.log("info", "Bot loop is running again")

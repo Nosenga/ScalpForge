@@ -94,7 +94,7 @@ def make_bot(tmp_path, monkeypatch, waiting):
     b.events, b.settings, b.open_pos, b.pendings = deque(maxlen=50), None, {}, {}
     b.controls = ctl.Controls(entry_type="limit")
     b.jobs = [{"key": "donchian_break:XAUUSD:M5", "strategy": "donchian_break", "tf": "M5"}]
-    b.tg = NS(send=lambda *a: None)
+    b.tg = NS(send=lambda *a, **kw: None)
     cancelled = []
     monkeypatch.setattr(botmod.mt5_link, "pending_orders", lambda s: waiting)
     monkeypatch.setattr(botmod.mt5_link, "cancel_order", lambda t: cancelled.append(t) or True)

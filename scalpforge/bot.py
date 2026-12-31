@@ -139,7 +139,7 @@ class Bot:
                + ("; " if added and removed else "") + (f"off {', '.join(removed)}" if removed else "")
                if added or removed else "Strategies saved (no change)")
         self.log("info", msg + ". Open trades keep their stop, target and time exit.")
-        self.tg.send(tg.plain("🧩", f"{msg}\nRunning: {', '.join(sorted(new)) or 'none'}"))
+        self.tg.send(tg.plain("🧩", f"{msg}\nRunning: {', '.join(sorted(new)) or 'none'}"), kind="activity")
 
     def _load_ml(self):
         if not self.settings.ml_filter:
@@ -168,7 +168,7 @@ class Bot:
                   if c.entry_type != "market" else ", entry at market")
                + (", SPREAD CHECKS OFF" if c.ignore_spread else ""))
         self.log("info", msg)
-        self.tg.send(tg.plain("⚙️", msg))
+        self.tg.send(tg.plain("⚙️", msg), kind="activity")
 
     def log(self, kind: str, msg: str, **extra):
         e = {"time": _now().isoformat(timespec="seconds"), "kind": kind, "msg": msg, **extra}
@@ -192,14 +192,14 @@ class Bot:
         ml = {"on": "on", "experiment": "EXPERIMENT (failed held-out test)",
               "refused": "refused (did not pass)"}.get(self.ml_state, "off")
         self.tg.send(f"▶️ <b>Started</b>\nJobs: <code>{tg.escape(jobs)}</code>\nTrading: {mode}\nML filter: {ml}"
-                     + ("\n🛑 Kill switch is ON" if kill_switch_on() else ""))
+                     + ("\n🛑 Kill switch is ON" if kill_switch_on() else ""), kind="activity")
 
     def stop(self, reason: str = "paused on the dashboard"):
         self._stop.set()
         self.running = False
         self.log("info", f"Bot stopped ({reason})")
         self._cancel_pendings("bot stopped")     # nobody would watch their time exit once filled
-        self.tg.send(tg.plain("⏸", f"Stopped: {reason}"))
+        self.tg.send(tg.plain("⏸", f"Stopped: {reason}"), kind="activity")
 
     def kill(self, reason: str = "Kill switch pressed"):
         set_kill_switch(True, reason)
@@ -212,7 +212,7 @@ class Bot:
         except Exception as e:  # noqa: BLE001
             msg = f"{reason}, but closing positions failed: {e}"
             self.log("error", msg)
-        self.tg.send(tg.plain("🛑", f"KILL SWITCH ON. {msg}. No new orders until you reset it on the dashboard."))
+        self.tg.send(tg.plain("🛑", f"KILL SWITCH ON. {msg}. No new orders until you reset it on the dashboard."), kind="warning")
 
     # ------------------------------------------------------------ loop
     def _loop(self):
@@ -290,7 +290,7 @@ class Bot:
                 if str(p.get("comment", "")).startswith(BLUES_TAG) and info["profit"] >= 0:
                     continue             # Blues Chaser skims many small wins: Telegram only hears about losses
                 self.tg.send(tg.closed(p["our_symbol"], p["action"], p["entry"], info["price"], r,
-                                       info["profit"], acc["currency"], info["reason"]))
+                                       info["profit"], acc["currency"], info["reason"]), kind="result")
         self.open_pos = now
 
     # ------------------------------------------------------------ limit / stop orders
@@ -331,7 +331,7 @@ class Bot:
             slip = round((p["entry"] - o["entry"]) * sign, o["digits"])
             self.log("order", f"{o['job']} {o['action']} {o['kind']} FILLED {o['lots']} @ {p['entry']} SL {p['sl']} TP {p['tp']}"
                               + (f" (slippage {slip:+g})" if slip else ""), ticket=t, job=o["job"], slip=slip)
-            self.tg.send(tg.opened(o["job"], o["action"], o["lots"], p["entry"], p["sl"], p["tp"], f"{o['kind']} order filled"))
+            self.tg.send(tg.opened(o["job"], o["action"], o["lots"], p["entry"], p["sl"], p["tp"], f"{o['kind']} order filled"), kind="activity")
         if not waiting:
             return
         if kill_switch_on():
@@ -357,7 +357,7 @@ class Bot:
                 ok = mt5_link.close_position(p, self.settings, "SF time exit")
                 if not ok:
                     self.log("error", f"Time exit {p['our_symbol']} #{p['ticket']} FAILED")
-                    self.tg.send(tg.plain("⚠️", f"Time exit FAILED for {p['our_symbol']} #{p['ticket']}"))
+                    self.tg.send(tg.plain("⚠️", f"Time exit FAILED for {p['our_symbol']} #{p['ticket']}"), kind="warning")
 
     @staticmethod
     def _tf_from_comment(comment: str):
@@ -624,7 +624,7 @@ class Bot:
                      ticket=res["ticket"], job=job["key"], slip=slip, **extra)
             if self.ml_state == "experiment" and p_win is not None:
                 note = f"ML score {p_win:.2f} (experiment)"
-            self.tg.send(tg.opened(job["key"], action, res["lots"], res["price"], res["sl"], res["tp"], note))
+            self.tg.send(tg.opened(job["key"], action, res["lots"], res["price"], res["sl"], res["tp"], note), kind="activity")
         else:
             if res["reason"].startswith("Daily losing-trade limit"):
                 day = _now().date()
@@ -632,11 +632,11 @@ class Bot:
                     self._loss_limit_day = day
                     self.log("refused", f"{job['key']} {action}: {res['reason']}")
                     self.tg.send(tg.plain("🧯", f"Losing-trade limit reached ({s.max_losing_trades_day} a day). "
-                                               "No new trades until 00:00 UTC (02:00 SA). Open trades keep their stop and target."))
+                                               "No new trades until 00:00 UTC (02:00 SA). Open trades keep their stop and target."), kind="warning")
                 return
             self.log("refused", f"{job['key']} {action}: {res['reason']}")
             if res["reason"].startswith("Daily loss stop"):
                 self.kill(res["reason"])
             elif _now() - self.last_refusal.get(res["reason"], _now() - timedelta(hours=1)) >= timedelta(minutes=30):
                 self.last_refusal[res["reason"]] = _now()
-                self.tg.send(tg.plain("🚫", f"Order refused, {job['key']} {action}: {res['reason']}"))
+                self.tg.send(tg.plain("🚫", f"Order refused, {job['key']} {action}: {res['reason']}"), kind="warning")

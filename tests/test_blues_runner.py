@@ -15,7 +15,7 @@ class FakeTG:
     def __init__(self):
         self.sent = []
 
-    def send(self, m):
+    def send(self, m, **kw):
         self.sent.append(m)
 
 

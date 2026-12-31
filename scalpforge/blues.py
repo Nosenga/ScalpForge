@@ -164,7 +164,7 @@ class BluesRunner:
                 msg = (f"Blues Chaser settings saved: {cfg.symbol} {cfg.volume} lots, target {cfg.target:g}, "
                        f"stop {cfg.stop:g}, basket {cfg.basket}")
         self.bot.log("info", msg)
-        self.bot.tg.send(tg.plain("🎷", msg))
+        self.bot.tg.send(tg.plain("🎷", msg), kind="lab")
 
     def close_basket(self) -> dict:
         closed, errors = [], []

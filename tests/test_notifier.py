@@ -26,3 +26,11 @@ def test_token_never_in_error(monkeypatch):
     n.send("x")
     n.flush(2)
     assert errs and "SECRET123" not in errs[0]
+
+
+def test_forgehub_header():
+    from scalpforge import notifier
+    assert notifier.header("warning") == "⚡ <b>ScalpForge</b> │ ⚠️ <b>WARNING</b>"
+    assert notifier.header("signal", True).endswith("· ⚠️ <b>UNPROVEN</b>")
+    n = notifier.Notifier("", "")
+    n.send("x", kind="result")          # off without creds, and accepts a kind

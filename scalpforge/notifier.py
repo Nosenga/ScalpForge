@@ -20,6 +20,13 @@ from html import escape
 
 API = "https://api.telegram.org"
 TAG = "⚡ <b>ScalpForge</b>"
+# ForgeHub layout, the same in every Forge (signalforge/backend/forgehub/layout.py)
+KINDS = {"signal": "📈 <b>SIGNAL</b>", "activity": "⚙️ <b>ACTIVITY</b>", "result": "📊 <b>RESULT</b>",
+         "warning": "⚠️ <b>WARNING</b>", "lab": "🧪 <b>LAB</b>"}
+
+
+def header(kind: str = "activity", unproven: bool = False) -> str:
+    return f"{TAG} │ {KINDS.get(kind, KINDS['activity'])}" + (" · ⚠️ <b>UNPROVEN</b>" if unproven else "")
 
 
 class Notifier:
@@ -36,12 +43,12 @@ class Notifier:
     def enabled(self) -> bool:
         return bool(self.token and self.chat_id)
 
-    def send(self, html: str) -> None:
-        """Queue a message (HTML). Prefixed with the ScalpForge tag."""
+    def send(self, html: str, kind: str = "activity", unproven: bool = False) -> None:
+        """Queue a message (HTML) under the ForgeHub header (kind: signal, activity, result, warning, lab)."""
         if not self.enabled:
             return
         try:
-            self._q.put_nowait(f"{TAG} · {html}")
+            self._q.put_nowait(f"{header(kind, unproven)}\n{html}")
         except queue.Full:
             pass
 

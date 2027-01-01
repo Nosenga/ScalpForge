@@ -44,6 +44,15 @@ ScalpForge is one of four projects in the **TradeForge** environment. Each lives
 
 ---
 
+## 🧹 January 2027 overhaul
+
+- **Markets:** gold (XAUUSD), NAS100 (USA100) and GER40 only. Other symbols stay in the backtest files for re-testing.
+- **Demo trading list: empty.** No strategy has passed the held-out test with real costs, so nothing sends orders.
+- **Watch-only (paper), all unproven:** `band_snap:XAUUSD:M15`, `ny_sweep:USA100:M5`, `london_orb:GER40:M5`, `ma_cross:GER40:M5`, `london_orb:XAUUSD:M5`, `donchian_touch:XAUUSD:M5`, `asia_range:XAUUSD:M5`, plus the gold evening drift (paper only).
+- **Removed:** Blues Chaser (real and paper versions: no edge, it lost in every test and on demo) and every losing watch job. Recover them from git history.
+- **AI (`scalpforge/ai.py`, optional, advisory):** news sit-out around high-impact events (free calendar, no AI needed); an AI pre-trade opinion on each signal that is scored on paper ("AI said take" vs "AI said skip") and never blocks a trade; a daily plain-English journal at 21:00 South Africa time (`state/journal/`). Uses the free Groq key in `AI_DESK_LLM_KEY`; `SCALPFORGE_AI=off` turns it off. Stops, lots and limits can't be changed by the AI.
+- **Cost guard:** `MAX_COST_SL_FRACTION` (default 0.10) refuses trades whose spread + slippage is over 10% of the stop. **Entry filters** Strict / Relaxed: Relaxed paper-trades what the filters skip.
+
 ## 🎯 What is ScalpForge?
 
 TradeForge's bots work on 5-minute to daily candles. ScalpForge asks whether **M1 and M5 scalping** can work on the same MT5 demo account, and tests that honestly before trading.
@@ -271,7 +280,7 @@ The **Trade settings** panel changes these without a restart. They are saved in 
 | Lot cap | Largest order the bot may send | `MAX_LOT` in `.env`, and never above 1.0 |
 | Max open trades | Open at once (one per symbol) | `MAX_POSITIONS` in `.env` |
 | Max trades per day | New entries since 00:00 UTC | 100 |
-| Entry orders | `Market` (default), `Limit` (buy limit below / sell limit above the price) or `Stop` (buy stop above / sell stop below). Each has a stop loss, a target and an expiry. A waiting order counts as an open trade; pausing the bot or the kill switch cancels it. Watch-only jobs, Blues Chaser and AI Desk keep market entries. Backtest: `reports/pending_orders.md` | distance 0.05-3 ATR, expiry 1-50 candles |
+| Entry orders | `Market` (default), `Limit` (buy limit below / sell limit above the price) or `Stop` (buy stop above / sell stop below). Each has a stop loss, a target and an expiry. A waiting order counts as an open trade; pausing the bot or the kill switch cancels it. Watch-only jobs and AI Desk keep market entries. Backtest: `reports/pending_orders.md` | distance 0.05-3 ATR, expiry 1-50 candles |
 
 A pip target replaces the exit that was backtested, so live results can differ from the reports. The stop loss always comes from the strategy. The dashboard can't change DEMO-only, the daily loss stop, the spread filter or the kill switch. To allow bigger lots, raise `MAX_LOT` in `.env` and restart.
 

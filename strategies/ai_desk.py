@@ -352,7 +352,7 @@ def llm_sentiment(titles: List[str], cfg: DeskConfig, poster: Callable = None) -
         pick = lambda j: j["candidates"][0]["content"]["parts"][0]["text"]  # noqa: E731
     else:
         url = "https://api.groq.com/openai/v1/chat/completions"
-        body = {"model": cfg.llm_model or "llama-3.1-8b-instant", "messages": [{"role": "user", "content": prompt}], "temperature": 0}
+        body = {"model": cfg.llm_model or "openai/gpt-oss-20b", "messages": [{"role": "user", "content": prompt}], "temperature": 0}
         headers = {"Authorization": f"Bearer {cfg.llm_key}"}
         pick = lambda j: j["choices"][0]["message"]["content"]  # noqa: E731
     poster = poster or (lambda u, b, h: json.loads(urllib.request.urlopen(urllib.request.Request(

@@ -24,6 +24,9 @@ from .strategies import EXTRA_STRATEGIES, LIVE_ONLY, STRATEGIES
 PATH = os.path.join(STATE_DIR, "strategies.json")
 TIMEFRAMES = ("M1", "M5", "M15")      # M15 only for watch-only jobs (see validate)
 MAX_JOBS = 20
+# Jan 2027 overhaul: ScalpForge concentrates on these three volatile markets. Other symbols stay in the
+# backtest files (and the code) for re-testing, but the dashboard's strategy list only shows these.
+MARKETS = ("XAUUSD", "USA100", "GER40")
 _lock = threading.Lock()
 
 # What each strategy is built for, in plain words.
@@ -139,8 +142,10 @@ def verdict(row: dict) -> str:
 def catalog(enabled: list, s: Settings) -> list:
     """Every strategy with its backtest per symbol/timeframe, best first, and which ones are on."""
     rows = {}
-    path = os.path.join(REPORTS_DIR, "backtest.csv")
-    if os.path.exists(path):
+    for name in ("backtest.csv", "backtest_indices.csv"):
+        path = os.path.join(REPORTS_DIR, name)
+        if not os.path.exists(path):
+            continue
         with open(path, encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 rows.setdefault(r["strategy"], []).append({
@@ -166,6 +171,7 @@ def catalog(enabled: list, s: Settings) -> list:
                 combos.append({"key": k, "symbol": p[1], "tf": p[2], "settings": "default (never backtested)",
                                "trades": None, "win_pct": None, "avg_r": None, "t": None, "total_r": None,
                                "stress_avg_r": None, "test_period": "", "candidate": False})
+        combos = [c for c in combos if c["symbol"] in MARKETS or c["key"] in enabled]
         for c in combos:
             c["verdict"] = verdict(c)
             c["enabled"] = c["key"] in enabled

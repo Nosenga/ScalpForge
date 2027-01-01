@@ -33,7 +33,6 @@ from . import costs as costs_mod
 from . import ml_filter, mt5_link
 from . import notifier as tg
 from . import strategy_select as ss
-from .blues import TAG as BLUES_TAG, BluesRunner
 from strategies.ai_desk import AIDeskRunner
 from .config import REPORTS_DIR, STATE_DIR, Settings, kill_switch_on, set_kill_switch
 from .research import DEFAULT, MAX_HOLD
@@ -94,7 +93,8 @@ class Bot:
         self.touch_fired = {}             # touch job -> forming candle it already acted on
         self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
-        self.blues = BluesRunner(self)    # Blues Chaser: own fast loop, off until switched on on the dashboard
+        from .ai import AIRunner
+        self.ai = AIRunner(self)                # news sit-out, AI pre-trade check (advisory), daily journal
         from .gold_evening import GoldEvening
         self.gold_evening = GoldEvening(self)   # paper only, can't send orders
         self.ai_desk = AIDeskRunner(self)  # AI Desk: AI_DESK_MODE=off|paper|demo in .env (off by default)
@@ -188,7 +188,7 @@ class Bot:
         self.running = True
         self._thread = threading.Thread(target=self._loop, name="scalpforge-bot", daemon=True)
         self._thread.start()
-        self.blues.start()
+        self.ai.start()
         mode = "ON (demo only)" if self.settings.trading_enabled else "OFF (watch only)"
         self.log("info", f"Bot started with {len(self.jobs)} strategy job(s); trading {mode}")
         jobs = ", ".join(j["key"] for j in self.jobs) or "none"
@@ -295,8 +295,6 @@ class Bot:
                 self.log("exit", f"Closed {p['action']} {p['our_symbol']} #{ticket} ({info['reason']}): "
                                  f"{r:+.2f}R, {info['profit']:+.2f} {acc['currency']}", profit=info["profit"], r=r,
                          job=job, ticket=ticket)
-                if str(p.get("comment", "")).startswith(BLUES_TAG) and info["profit"] >= 0:
-                    continue             # Blues Chaser skims many small wins: Telegram only hears about losses
                 self.tg.send(tg.closed(p["our_symbol"], p["action"], p["entry"], info["price"], r,
                                        info["profit"], acc["currency"], info["reason"]), kind="result")
         self.open_pos = now
@@ -445,7 +443,8 @@ class Bot:
             if c:   # fills were at bid/ask (spread paid); take off the slippage a real order would pay too
                 r, gross = r - c["slip_r"], r + c["spread_r"]
                 self.log("paper_exit", f"{key} paper trade closed ({why}): {r:+.2f}R after costs, {gross:+.2f}R before",
-                         job=key, r=r, r_gross=gross, cost_r=c["spread_r"] + c["slip_r"])
+                         job=key, r=r, r_gross=gross, cost_r=c["spread_r"] + c["slip_r"],
+                         **({"ai": t["ai"]} if t.get("ai") else {}))
             else:
                 self.log("paper_exit", f"{key} paper trade closed ({why}): {r:+.2f}R", job=key, r=r)
 
@@ -482,6 +481,14 @@ class Bot:
                     st["sum_r"] += r
                     st["profit"] += float(e.get("profit") or 0)
                     (st["wins_r"] if r > 0 else st["losses_r"]).append(r)
+                    if e.get("ai") in ("take", "skip"):   # pooled: does the AI's opinion pick winners?
+                        pool = out.setdefault(f"AI said {e['ai']} (all jobs)", {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0,
+                                              "profit": 0.0, "slips": [], "wins_r": [], "losses_r": [], "costed": 0,
+                                              "sum_gross": 0.0, "sum_cost": 0.0})
+                        pool["closed"] += 1
+                        pool["wins"] += r > 0
+                        pool["sum_r"] += r
+                        (pool["wins_r"] if r > 0 else pool["losses_r"]).append(r)
                     cr = e.get("cost_r", order_cost.get(e.get("ticket")))    # old trades: no cost stored
                     if cr is not None:
                         st["costed"] += 1
@@ -618,6 +625,20 @@ class Bot:
             return spread_price, "spread only, no measured slippage for this symbol"
         return spread_price + 2 * float(slip), ""
 
+    def _ask_ai(self, job, action):
+        """Advisory AI pre-trade check on the paper trade just opened (answer arrives later, in the AI thread)."""
+        t = (self.__dict__.get("paper") or {}).get(job["key"])
+        if t is None or not getattr(self, "ai", None) or "ai_asked" in t:
+            return
+        t["ai_asked"] = True
+        try:
+            df = self._rates(job).iloc[-13:-1]
+            candles = [{"time": f"{r.time:%m-%d %H:%M}", "open": r.open, "high": r.high, "low": r.low, "close": r.close}
+                       for r in df.itertuples()]
+        except Exception:  # noqa: BLE001
+            return
+        self.ai.ask(t, job["key"], ss.ABOUT.get(job.get("strategy"), ("", ""))[1], action, candles, job["symbol"])
+
     def _relaxed(self, job, action, sl_dist, tp_dist, meta, rule):
         """Relaxed mode: a signal the strict entry filters skipped becomes a PAPER trade under "<job> relaxed",
         scored after costs, so we can see whether the filters skip winners or losers. Never a real order."""
@@ -643,6 +664,10 @@ class Bot:
             self.log("skip", f"{job['key']} {action}: costs are {cost_r:.0%} of the stop, over the {frac:.0%} limit"
                              + (f" ({cost_note})" if cost_note else ""))
             return self._relaxed(job, action, sl_dist, tp_default, meta, "cost limit")
+        news = self.ai.news.blocked(job["symbol"]) if getattr(self, "ai", None) else None
+        if news:
+            self.log("skip", f"{job['key']} {action}: sitting out high-impact news ({news})")
+            return self._relaxed(job, action, sl_dist, tp_default, meta, "news")
         extra = {**extra, "cost_r": round(cost_r, 4)} if cost_r is not None else extra
         if job.get("watch"):
             # Paper trades test the strategy as it was backtested: its own target and spread rule. The pip
@@ -652,8 +677,9 @@ class Bot:
                 self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
                 return self._relaxed(job, action, sl_dist, tp_default, meta, "spread")
             slip = cost - spread * meta["point"]
-            return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta,
-                                    costs={"spread_r": spread * meta["point"] / sig["sl"], "slip_r": slip / sig["sl"]})
+            self._paper_open(job, action, float(sig["sl"]), tp_dist, meta,
+                             costs={"spread_r": spread * meta["point"] / sig["sl"], "slip_r": slip / sig["sl"]})
+            return self._ask_ai(job, action)
         if c.tp_pips:
             tp_dist = c.tp_pips * ctl.pip_size(job["symbol"], meta["point"])
             if tp_dist <= 2 * spread * meta["point"] and not c.ignore_spread:

@@ -59,10 +59,10 @@ def _status() -> dict:
         "pip_sizes": {j["symbol"]: _pip(j["symbol"]) for j in BOT.jobs if not j.get("watch")},
         "ml_filter": BOT.ml_state,
         "last_check": BOT.last_check, "last_eval": BOT.last_eval, "gold_evening": BOT.gold_evening.status(),
+        "ai": BOT.ai.status(),
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
         "jobs": BOT.jobs, "live_stats": BOT.live_stats(), "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "pending": [], "deals": [],
-        "blues": BOT.blues.status(),
         "ai_desk": BOT.ai_desk.status(),
         "mt5_login": mt5_link.login_info(),     # account number and server only, never the password
     }
@@ -175,31 +175,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": str(e)}, 400)
             BOT.set_strategies(keys)
             return self._json({"ok": True, "strategies": [j["key"] for j in BOT.jobs if not j.get("watch")]})
-        elif path == "/api/blues":
-            from . import blues
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-                if n > 10_000:
-                    raise ValueError("Request too large")
-                data = json.loads(self.rfile.read(n) or b"{}")
-                if not isinstance(data, dict):
-                    raise ValueError("Expected an object")
-                cfg = blues.validate(data, BOT.settings)
-            except (ValueError, json.JSONDecodeError) as e:
-                return self._json({"ok": False, "error": str(e)}, 400)
-            BOT.blues.set(cfg)
-            return self._json({"ok": True, "blues": BOT.blues.status()})
-        elif path == "/api/blues/close":
-            try:
-                res = BOT.blues.close_basket()
-            except Exception as e:  # noqa: BLE001
-                return self._json({"ok": False, "error": str(e)}, 500)
-            BOT.log("info", f"Blues Chaser basket closed from the dashboard: {len(res['closed'])} trade(s)"
-                            + (f", FAILED {res['errors']}" if res["errors"] else ""))
-            return self._json({"ok": True, **res})
-        elif path == "/api/blues/paper/reset":
-            BOT.blues.paper.reset()
-            BOT.log("info", "Blues Chaser paper accounts reset to R500")
+        elif path == "/api/journal":
+            text = BOT.ai.journal()
+            return self._json({"ok": True, "journal": {"text": text}})
         elif path == "/api/telegram/test":
             if not BOT.tg.enabled:
                 return self._json({"ok": False, "error": "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"}, 400)
@@ -259,7 +237,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        BOT.blues.shutdown()
+        BOT.ai.shutdown()
         BOT.stop("ScalpForge was shut down")
         BOT.tg.flush()
         httpd.server_close()

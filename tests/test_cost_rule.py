@@ -110,3 +110,15 @@ def test_filter_mode_validation():
     assert ctl.validate(ok, s).filter_mode == "strict"
     with pytest.raises(ValueError):
         ctl.validate({**ok, "filter_mode": "yolo"}, s)
+
+
+def test_news_sit_out_skips_and_ai_opinion_is_scored(tmp_path, monkeypatch):
+    b = make_bot(tmp_path, monkeypatch, frac=0)
+    b.ai = NS(news=NS(blocked=lambda sym: "USD CPI at 13:30 UTC"), ask=lambda *a: None)
+    b._enter(JOB, "BUY", 10.0, 20.0, META, None, {})
+    assert b.log_lines[-1][0] == "skip" and "news" in b.log_lines[-1][1]
+    ev = [{"kind": "paper_exit", "job": "a", "r": 1.0, "ai": "take"}, {"kind": "paper_exit", "job": "b", "r": -1.0, "ai": "skip"},
+          {"kind": "paper_exit", "job": "c", "r": -1.0, "ai": "skip"}]
+    (tmp_path / "events.jsonl").write_text("\n".join(map(json.dumps, ev)))
+    st = b.live_stats()
+    assert st["AI said skip (all jobs)"]["closed"] == 2 and st["AI said take (all jobs)"]["avg_r"] == 1.0

@@ -29,6 +29,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from . import controls as ctl
+from . import costs as costs_mod
 from . import ml_filter, mt5_link
 from . import notifier as tg
 from . import strategy_select as ss
@@ -94,6 +95,8 @@ class Bot:
         self.controls = ctl.load(self.settings)   # dashboard trade settings (inside .env hard limits)
         self.tg = tg.Notifier(self.settings.telegram_token, self.settings.telegram_chat_id, self.log)
         self.blues = BluesRunner(self)    # Blues Chaser: own fast loop, off until switched on on the dashboard
+        from .gold_evening import GoldEvening
+        self.gold_evening = GoldEvening(self)   # paper only, can't send orders
         self.ai_desk = AIDeskRunner(self)  # AI Desk: AI_DESK_MODE=off|paper|demo in .env (off by default)
         self._load_jobs()
         self._load_ml()
@@ -248,6 +251,11 @@ class Bot:
         self._watch_closes(acc)
         self._pending_check()
         self._time_exits()
+        try:
+            self.gold_evening.step()
+            self.gold_evening.error = ""
+        except Exception as e:  # noqa: BLE001
+            self.gold_evening.error = str(e)
         self._rates_cache = {}           # many jobs share a symbol: fetch each symbol/timeframe once per pass
         self._paper_check()
         for job in self.jobs:
@@ -330,7 +338,7 @@ class Bot:
             sign = 1 if o["action"] == "BUY" else -1
             slip = round((p["entry"] - o["entry"]) * sign, o["digits"])
             self.log("order", f"{o['job']} {o['action']} {o['kind']} FILLED {o['lots']} @ {p['entry']} SL {p['sl']} TP {p['tp']}"
-                              + (f" (slippage {slip:+g})" if slip else ""), ticket=t, job=o["job"], slip=slip)
+                              + (f" (slippage {slip:+g})" if slip else ""), ticket=t, job=o["job"], slip=slip, cost_r=o.get("cost_r"))
             self.tg.send(tg.opened(o["job"], o["action"], o["lots"], p["entry"], p["sl"], p["tp"], f"{o['kind']} order filled"), kind="activity")
         if not waiting:
             return
@@ -390,7 +398,7 @@ class Bot:
         return cache[key]
 
     # ------------------------------------------------------------ watch-only paper trades
-    def _paper_open(self, job, action, sl_dist, tp_dist, meta):
+    def _paper_open(self, job, action, sl_dist, tp_dist, meta, costs=None):
         """Record a pretend trade at the live price; nothing is sent to MT5."""
         paper = self.__dict__.setdefault("paper", {})
         if job["key"] in paper:
@@ -408,7 +416,7 @@ class Bot:
             exit_at = (cut if cut > ny else cut + timedelta(days=1)).astimezone(timezone.utc)
         paper[job["key"]] = {"exit_at": exit_at, "side": side, "entry": entry, "sl": entry - side * sl_dist,
                              "tp": entry + side * tp_dist, "risk": sl_dist, "opened": _now(),
-                             "symbol": job["symbol"], "tf": job["tf"]}
+                             "symbol": job["symbol"], "tf": job["tf"], "costs": costs}
         self.log("paper", f"{job['key']} paper {action} @ {entry:.{d}f} SL {entry - side * sl_dist:.{d}f} "
                           f"TP {entry + side * tp_dist:.{d}f} (watch-only, no order)", job=job["key"])
 
@@ -433,7 +441,13 @@ class Bot:
             r = (-1.0 if why == "stop loss" else
                  (t["tp"] - t["entry"]) * t["side"] / t["risk"] if why == "take profit" else moved / t["risk"])
             del paper[key]
-            self.log("paper_exit", f"{key} paper trade closed ({why}): {r:+.2f}R", job=key, r=r)
+            c = t.get("costs")
+            if c:   # fills were at bid/ask (spread paid); take off the slippage a real order would pay too
+                r, gross = r - c["slip_r"], r + c["spread_r"]
+                self.log("paper_exit", f"{key} paper trade closed ({why}): {r:+.2f}R after costs, {gross:+.2f}R before",
+                         job=key, r=r, r_gross=gross, cost_r=c["spread_r"] + c["slip_r"])
+            else:
+                self.log("paper_exit", f"{key} paper trade closed ({why}): {r:+.2f}R", job=key, r=r)
 
     def live_stats(self) -> dict:
         """Per job, from the activity log: closed trades, wins, avg R and avg entry slippage."""
@@ -443,7 +457,7 @@ class Bot:
         stamp = os.path.getmtime(path)
         if getattr(self, "_stats_cache", (None,))[0] == stamp:
             return self._stats_cache[1]
-        out = {}
+        out, order_cost = {}, {}
         with open(path, encoding="utf-8") as f:
             for line in f:
                 try:
@@ -453,20 +467,41 @@ class Bot:
                 job = e.get("job")
                 if not job:
                     continue
-                st = out.setdefault(job, {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0, "profit": 0.0, "slips": []})
+                st = out.setdefault(job, {"orders": 0, "closed": 0, "wins": 0, "sum_r": 0.0, "profit": 0.0, "slips": [],
+                                          "wins_r": [], "losses_r": [], "costed": 0, "sum_gross": 0.0, "sum_cost": 0.0})
                 if e.get("kind") in ("order", "paper"):
                     st["orders"] += 1
                     if e.get("slip") is not None:
                         st["slips"].append(float(e["slip"]))
+                    if e.get("kind") == "order" and e.get("cost_r") is not None and e.get("ticket"):
+                        order_cost[e["ticket"]] = float(e["cost_r"])
                 elif e.get("kind") in ("exit", "paper_exit") and e.get("r") is not None:
+                    r = float(e["r"])
                     st["closed"] += 1
-                    st["wins"] += float(e["r"]) > 0
-                    st["sum_r"] += float(e["r"])
+                    st["wins"] += r > 0
+                    st["sum_r"] += r
                     st["profit"] += float(e.get("profit") or 0)
+                    (st["wins_r"] if r > 0 else st["losses_r"]).append(r)
+                    cr = e.get("cost_r", order_cost.get(e.get("ticket")))    # old trades: no cost stored
+                    if cr is not None:
+                        st["costed"] += 1
+                        st["sum_cost"] += float(cr)
+                        st["sum_gross"] += float(e["r_gross"]) if e.get("r_gross") is not None else r + float(cr)
         for st in out.values():
             st["avg_r"] = round(st["sum_r"] / st["closed"], 3) if st["closed"] else None
             st["win_pct"] = round(100 * st["wins"] / st["closed"], 1) if st["closed"] else None
             st["avg_slip"] = round(sum(st["slips"]) / len(st["slips"]), 5) if st["slips"] else None
+            w, l = st.pop("wins_r"), st.pop("losses_r")
+            st["avg_win"] = round(sum(w) / len(w), 3) if w else None
+            st["avg_loss"] = round(-sum(l) / len(l), 3) if l else None
+            # the win rate this win/loss pair needs to break even
+            st["need_win_pct"] = (round(100 * st["avg_loss"] / (st["avg_win"] + st["avg_loss"]), 1)
+                                  if st["avg_win"] and st["avg_loss"] else None)
+            n = st.pop("costed")
+            st["costed_trades"] = n
+            st["avg_r_gross"] = round(st.pop("sum_gross") / n, 3) if n else None
+            st["cost_pct_stop"] = round(100 * st.pop("sum_cost") / n, 1) if n else None
+            st["verdict"] = None if st["closed"] < 50 else ("making money after costs" if st["avg_r"] > 0 else "losing after costs")
             st["sum_r"] = round(st["sum_r"], 2)
             st["profit"] = round(st["profit"], 2)
             del st["slips"]
@@ -570,13 +605,34 @@ class Bot:
         sl = p["sl_atr"] * lv["atr"]
         self._enter(job, action, sl, p["rr"] * sl, meta, None, {}, level=level)
 
+    def _cost(self, symbol, spread_price):
+        """(round-trip cost in price, note): spread + slippage on the way in and out (reports/cost_model.json)."""
+        if getattr(self, "_cost_model", None) is None:
+            try:
+                self._cost_model = costs_mod.load()
+            except (OSError, ValueError):
+                self._cost_model = {}
+        slip = (self._cost_model.get(symbol) or {}).get("slip")
+        if slip is None:
+            return spread_price, "spread only, no measured slippage for this symbol"
+        return spread_price + 2 * float(slip), ""
+
     def _enter(self, job, action, sl_dist, tp_default, meta, p_win, extra, note="", atr_now=None, level=None):
-        """Shared order path: pip-target override, spread check, trading switch, risk guard, logging."""
+        """Shared order path: cost rule, pip-target override, spread check, trading switch, risk guard, logging."""
         s, p = self.settings, job["params"]
         sig = {"sl": sl_dist, "tp": tp_default}
         spread = meta["spread"]
         c = self.controls
         tp_dist = float(sig["tp"])
+        cost, cost_note = self._cost(job["symbol"], spread * meta["point"])
+        cost_r = cost / sig["sl"] if sig["sl"] > 0 else None
+        frac = float(getattr(s, "max_cost_sl_frac", 0) or 0)
+        if frac and cost_r is not None and cost_r > frac:
+            # applies to demo orders and paper jobs alike, even with "Ignore the spread" on (MAX_COST_SL_FRACTION=0 turns it off)
+            self.log("skip", f"{job['key']} {action}: costs are {cost_r:.0%} of the stop, over the {frac:.0%} limit"
+                             + (f" ({cost_note})" if cost_note else ""))
+            return
+        extra = {**extra, "cost_r": round(cost_r, 4)} if cost_r is not None else extra
         if job.get("watch"):
             # Paper trades test the strategy as it was backtested: its own target and spread rule. The pip
             # target and "ignore the spread" are for real orders only (a 50-pip target is 0.5 index points,
@@ -584,7 +640,9 @@ class Bot:
             if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
                 self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
                 return
-            return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta)
+            slip = cost - spread * meta["point"]
+            return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta,
+                                    costs={"spread_r": spread * meta["point"] / sig["sl"], "slip_r": slip / sig["sl"]})
         if c.tp_pips:
             tp_dist = c.tp_pips * ctl.pip_size(job["symbol"], meta["point"])
             if tp_dist <= 2 * spread * meta["point"] and not c.ignore_spread:
@@ -619,7 +677,7 @@ class Bot:
             self.pendings[res["ticket"]] = {
                 "job": job["key"], "action": action, "kind": res["kind"], "entry": res["price"], "sl": res["sl"],
                 "tp": res["tp"], "lots": res["lots"], "digits": meta["digits"], "our_symbol": job["symbol"],
-                "comment": self._tag(job), "until": _now() + timedelta(minutes=minutes)}
+                "comment": self._tag(job), "until": _now() + timedelta(minutes=minutes), "cost_r": extra.get("cost_r")}
             self.log("pending", f"{job['key']} {action} {res['kind']} {res['lots']} waiting @ {res['price']} SL {res['sl']} "
                                 f"TP {res['tp']}, expires in {minutes:g} min")
         elif res["success"]:

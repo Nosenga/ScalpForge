@@ -66,7 +66,7 @@ def test_paper_trades_ignore_the_pip_target_and_spread_switch(tmp_path, monkeypa
     b, sent = make_bot(tmp_path, monkeypatch, [{"bid": 100.0, "ask": 100.2}])
     b.controls, b.settings = NS(tp_pips=50.0, ignore_spread=True), NS(trading_enabled=True)
     opened = []
-    monkeypatch.setattr(b, "_paper_open", lambda job, action, sl, tp, meta: opened.append(tp), raising=False)
+    monkeypatch.setattr(b, "_paper_open", lambda job, action, sl, tp, meta, **k: opened.append(tp), raising=False)
     meta = {"spread": 20, "point": 0.01, "digits": 2}
     job = {"key": "ma_cross:UK100:M5", "symbol": "UK100", "tf": "M5", "watch": True, "params": {"spread_frac": 0.25}}
     b._enter(job, "BUY", 5.0, 10.0, meta, None, {})

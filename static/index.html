@@ -479,6 +479,19 @@
     <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Backtest avg R</th><th>Status</th><th class="num">Paper: closed · win % · avg R</th><th class="num">Avg slippage</th></tr></thead><tbody id="watchJobs"></tbody></table></div>
     <p class="foot-note" id="watchNote"></p>
   </section>
+
+  <section class="section glass">
+    <div class="section-head"><h2 class="section-title">Results before and after costs</h2></div>
+    <p class="text-3" style="font-size:.8125rem;margin-bottom:1rem">Every job with closed trades, real demo and paper. "Needs" is the win rate this average win and loss need just to break even. Costs are spread plus slippage as a share of the stop. A dash means older trades were logged before costs were stored. No verdict under 50 trades.</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Needs</th><th class="num">Avg win / loss</th><th class="num">Avg R before costs</th><th class="num">Avg R after costs</th><th class="num">Costs % of stop</th><th>Verdict</th></tr></thead><tbody id="costRows"></tbody></table></div>
+  </section>
+
+  <section class="section glass">
+    <div class="section-head"><h2 class="section-title">Gold evening drift <span class="badge badge-blue" style="margin-left:.5rem">paper only</span></h2></div>
+    <p class="text-3" style="font-size:.8125rem;margin-bottom:1rem">Buys gold at 18:15 and sells at 21:00 New York time, Sunday to Thursday. No stop, so it's scored in % of price. Backtest since 2018: +0.031% a night before costs, +0.007% after. It can never send an order.</p>
+    <div id="geVerdict" style="font-weight:600;margin-bottom:.75rem"></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Night</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Before costs</th><th class="num">After costs</th></tr></thead><tbody id="geRows"></tbody></table></div>
+  </section>
   </div>
 
   <div class="page" data-page="settings" role="tabpanel">
@@ -751,6 +764,21 @@ async function refresh() {
   const paper = watch.reduce((n, j) => n + (((s.live_stats || {})[j.key] || {}).closed || 0), 0);
   $('watchNote').textContent = `${watch.length} watch-only job${watch.length === 1 ? '' : 's'}, ${paper} paper trade${paper === 1 ? '' : 's'} closed so far. They never send orders. ` + (real.length ? '' : '');
   $('watchCount').textContent = watch.length ? '(' + watch.length + ')' : '';
+  const pctR = x => x == null ? '–' : `<span class="${cls(x)}">${signed(x, 3)}</span>`;
+  const cr = Object.entries(s.live_stats || {}).filter(([k, v]) => v.closed && !k.startsWith('gold_evening')).sort((a, b) => b[1].closed - a[1].closed);
+  $('costRows').innerHTML = cr.length ? cr.map(([k, v]) => `<tr><td class="mono">${esc(k)}${s.jobs.some(j => j.key === k && !j.watch) ? ' <span class="badge badge-yellow">demo</span>' : ''}</td>
+      <td class="num">${v.closed}</td><td class="num">${num(v.win_pct, 0)}%</td><td class="num">${v.need_win_pct == null ? '–' : num(v.need_win_pct, 0) + '%'}</td>
+      <td class="num">${v.avg_win == null ? '–' : num(v.avg_win, 2)} / ${v.avg_loss == null ? '–' : num(v.avg_loss, 2)}</td>
+      <td class="num">${pctR(v.avg_r_gross)}${v.costed_trades && v.costed_trades < v.closed ? ` <span class="text-3">(${v.costed_trades})</span>` : ''}</td><td class="num">${pctR(v.avg_r)}</td>
+      <td class="num">${v.cost_pct_stop == null ? '–' : num(v.cost_pct_stop, 0) + '%'}</td><td>${v.verdict ? esc(v.verdict) : '<span class="text-3">too few trades</span>'}</td></tr>`).join('')
+    : '<tr><td colspan="9" class="empty">No closed trades yet</td></tr>';
+  const ge = s.gold_evening;
+  if (ge) {
+    $('geVerdict').textContent = `${ge.verdict}. Nights: ${ge.nights}` + (ge.nights ? `, ${num(ge.win_pct, 0)}% up, average ${signed(ge.avg_gross_pct, 3)}% before costs, ${signed(ge.avg_net_pct, 3)}% after` : '')
+      + (ge.skipped || ge.void ? ` · missed ${ge.skipped + ge.void} (ScalpForge not running)` : '') + (ge.open ? ` · holding since ${ge.open.entry}` : '') + (ge.error ? ` · problem: ${ge.error}` : '');
+    $('geRows').innerHTML = ge.recent.length ? ge.recent.map(n => `<tr><td>${esc(n.day)}</td><td class="num mono">${n.entry}</td><td class="num mono">${n.exit}</td><td class="num">${pctR(n.gross_pct)}%</td><td class="num">${pctR(n.net_pct)}%</td></tr>`).join('')
+      : '<tr><td colspan="5" class="empty">No nights yet</td></tr>';
+  }
   const ev = Object.entries(s.last_eval || {}).filter(([k]) => real.some(j => j.key === k)).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
   $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev ? ev + '. ' : ''}` : 'Waiting for the first check… ') + (real.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
 

@@ -58,7 +58,7 @@ def _status() -> dict:
         "controls": ctl.asdict(BOT.controls), "hard_limits": ctl.hard_limits(s),
         "pip_sizes": {j["symbol"]: _pip(j["symbol"]) for j in BOT.jobs if not j.get("watch")},
         "ml_filter": BOT.ml_state,
-        "last_check": BOT.last_check, "last_eval": BOT.last_eval,
+        "last_check": BOT.last_check, "last_eval": BOT.last_eval, "gold_evening": BOT.gold_evening.status(),
         "telegram": BOT.tg.enabled, "telegram_error": BOT.tg.last_error,
         "jobs": BOT.jobs, "live_stats": BOT.live_stats(), "events": list(BOT.events)[:100], "last_error": BOT.last_error,
         "mt5": None, "account": None, "positions": [], "pending": [], "deals": [],

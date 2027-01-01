@@ -8,1218 +8,186 @@
 <title>ScalpForge · TradeForge</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/tradeforge-theme.css">
-<link rel="stylesheet" href="/static/cryptoforge-candles.css">
-<style>
-  /* ScalpForge layout on top of the TradeForge theme (same as SignalForge) */
-  .header-row { display:flex; justify-content:space-between; align-items:flex-end; gap:1rem; flex-wrap:wrap; margin-bottom:1.5rem; }
-  .subtitle { color:var(--text-2); font-size:.875rem; }
-  .logo-mark { display:flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:10px; }
-  .logo-sub { font-size:.75rem; font-weight:500; color:var(--text-3); letter-spacing:0; margin-left:.25rem; }
-  .nav-right { display:flex; align-items:center; gap:1rem; }
-  .live { display:flex; align-items:center; gap:.5rem; font-size:.75rem; color:var(--text-2); }
-  .section { margin-top:1.5rem; }
-  .section-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:1rem; }
-  .section-title svg { color:var(--blue); }
-  .controls { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
-  .panel-grid { margin-top:1.5rem; align-items:start; }
-  @media (min-width:1024px) { .panel-grid.wide-left { grid-template-columns:3fr 2fr; } }
-  .panel-grid > .section { margin-top:0; min-width:0; }
-  .stat-sub { color:var(--text-3); font-size:.75rem; }
-  .empty { color:var(--text-3); text-align:center; padding:1.5rem; }
-  .hist { margin-bottom:1rem; font-size:.8125rem; color:var(--text-2); border-style:dashed; }
-  .foot-note { color:var(--text-3); font-size:.75rem; margin:.75rem 0 0; }
-  .table td.mono, .table td .mono { font-family:var(--font-mono); }
-  .badge, .table td, .table th { white-space:nowrap; }
-  .table td.wrap { white-space:normal; }
-  .risk-box { margin-bottom:1.5rem; border-color:rgba(251,191,36,.3); background:rgba(251,191,36,.06); color:var(--text-2); font-size:.8125rem; }
-  .risk-box svg { color:var(--yellow); flex:none; margin-top:1px; }
-  .risk-box.danger { border-color:rgba(255,61,87,.35); background:rgba(255,61,87,.08); color:var(--text); }
-  .risk-box.danger svg { color:var(--red); }
-  .footer-inner { max-width:80rem; margin:0 auto; display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
-  .kill { padding:.75rem 1.25rem; }
-  .events { max-height:380px; overflow:auto; }
-  .ev { display:flex; gap:.75rem; font-family:var(--font-mono); font-size:.75rem; padding:.5rem 0; border-bottom:1px solid rgba(31,31,46,.5); color:var(--text-2); }
-  .ev .t { color:var(--text-3); flex:none; }
-  .ev .k { flex:none; min-width:4.5rem; font-weight:700; text-transform:uppercase; }
-  .k-order,.k-exit{color:var(--green)} .k-error,.k-kill,.k-refused{color:var(--red)}
-  .k-pending,.k-watch,.k-warn,.k-skip,.k-paper,.k-paper_exit{color:var(--yellow)} .k-info{color:var(--blue)}
-  .kv { display:grid; grid-template-columns:7.5rem minmax(0,1fr); gap:.6rem 1rem; font-size:.8125rem; }
-  .kv span:nth-child(odd) { color:var(--text-3); }
-  .kv span:nth-child(even) { text-align:right; }
-  .ctl-grid { display:grid; gap:1rem; grid-template-columns:1fr; }
-  @media (min-width:640px) { .ctl-grid { grid-template-columns:repeat(2,1fr); } }
-  @media (min-width:1024px) { .ctl-grid { grid-template-columns:repeat(5,1fr); } }
-  .ctl-grid .label { font-size:.75rem; margin-bottom:.35rem; }
-  .ctl-hint { color:var(--text-3); font-size:.7rem; margin-top:.3rem; }
-  .ctl-warn { margin:1rem 0 0; display:none; }
-  .st-grid { display:grid; gap:1rem; grid-template-columns:1fr; }
-  @media (min-width:1280px) { .st-grid { grid-template-columns:repeat(2,1fr); } }
-  .st-card { padding:1rem; min-width:0; }
-  .st-head { display:flex; justify-content:space-between; gap:.75rem; align-items:flex-start; }
-  .st-name { font-weight:700; }
-  .st-name .mono { color:var(--text-3); font-weight:400; font-size:.75rem; margin-left:.4rem; }
-  .st-about { color:var(--text-2); font-size:.8125rem; margin:.35rem 0 .6rem; }
-  .st-best { font-size:.8125rem; color:var(--text-2); margin-bottom:.6rem; }
-  .st-card .table td, .st-card .table th { padding:.4rem .5rem; font-size:.75rem; }
-  .st-card input[type=checkbox] { accent-color:var(--blue); width:1rem; height:1rem; cursor:pointer; }
-  .st-card input[type=checkbox]:disabled { cursor:not-allowed; opacity:.4; }
-  .st-card tr.on td { background:rgba(59,130,246,.07); }
-  .bl-top { display:flex; flex-wrap:wrap; gap:1rem; align-items:center; justify-content:space-between; margin-bottom:1rem; }
-  .bl-switch { display:flex; align-items:center; gap:.6rem; font-weight:700; cursor:pointer; }
-  .bl-switch input { width:1.1rem; height:1.1rem; accent-color:var(--green); cursor:pointer; }
-  .bl-stats { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); margin:1rem 0; }
-  .bl-stats .tile { padding:.75rem; }
-  .bl-stats .v { font-size:1.25rem; font-weight:700; }
-  .tabs { display:flex; flex-wrap:wrap; gap:.35rem; margin:0 0 1.25rem; padding:.35rem; border-radius:14px;
-          background:rgba(255,255,255,.04); border:1px solid var(--border, rgba(255,255,255,.08)); position:sticky; top:.5rem; z-index:5;
-          backdrop-filter:blur(10px); }
-  .tab { flex:1 1 auto; border:0; background:transparent; color:var(--text-2); font:inherit; font-weight:600; font-size:.875rem;
-         padding:.55rem .9rem; border-radius:10px; cursor:pointer; white-space:nowrap; }
-  .tab:hover { color:var(--text-1, #fff); background:rgba(255,255,255,.06); }
-  .tab[aria-selected=true] { color:#fff; background:var(--blue, #3b82f6); }
-  .tab-n { font-size:.7rem; opacity:.8; margin-left:.25rem; }
-  .page { display:none; } .page.on { display:block; }
-  .page[data-page=overview] .panel-grid.wide-left { grid-template-columns:1fr; }
-  .page > .section, .page > .panel-grid, .page > .bento-grid { margin-bottom:1.25rem; }
-  /* ---- AI Desk ---- */
-  .ad-live { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--text-3); margin-right:.5rem; vertical-align:middle; }
-  .ad-live.on { background:var(--green); animation: adBeat 2s var(--ease) infinite; }
-  @keyframes adBeat { 0%,100% { box-shadow:0 0 0 0 rgba(0,230,118,.55); } 60% { box-shadow:0 0 0 8px rgba(0,230,118,0); } }
-  .ad-clock { display:flex; align-items:center; gap:.5rem; padding:.25rem .6rem; border:1px solid var(--border); border-radius:12px; background:var(--elevated); }
-  .ad-clock svg { transform:rotate(-90deg); }
-  .ad-clock-bg { fill:none; stroke:var(--border); stroke-width:3; }
-  .ad-clock-fg { fill:none; stroke:var(--blue); stroke-width:3; stroke-linecap:round; stroke-dasharray:94.25; transition:stroke-dashoffset 1s linear; }
-  .ad-seg { display:flex; flex-wrap:wrap; gap:.4rem; margin:.25rem 0 1rem; }
-  .ad-seg button { border:1px solid var(--border); background:var(--elevated); color:var(--text-2); border-radius:999px; padding:.3rem .8rem; font-size:.8125rem; cursor:pointer; transition:all .2s var(--ease); }
-  .ad-seg button:hover { border-color:var(--border-hover); color:var(--text); }
-  .ad-seg button[aria-selected=true] { background:var(--grad-primary); color:#fff; border-color:transparent; box-shadow:var(--glow-purple); }
-  .ad-pipe { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:.9rem; position:relative; }
-  @media (max-width:1100px) { .ad-pipe { grid-template-columns:repeat(4,minmax(0,1fr)); } }
-  @media (max-width:600px) { .ad-pipe { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-  .ad-node { position:relative; border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.8rem .6rem .7rem; text-align:center; min-height:150px;
-             transition:border-color .4s var(--ease), transform .3s var(--ease), box-shadow .4s var(--ease); }
-  .ad-node:hover { transform:translateY(-3px); border-color:var(--border-hover); }
-  .ad-node:not(:last-child)::after { content:''; position:absolute; top:44px; right:-.9rem; width:.9rem; height:2px; background:var(--border); }
-  .ad-node .ad-dot { position:absolute; top:41px; right:-.9rem; width:8px; height:8px; border-radius:50%; background:var(--blue); opacity:0; z-index:2; }
-  .ad-ava { width:52px; height:52px; margin:0 auto .45rem; border-radius:50%; display:grid; place-items:center; font-size:1.35rem; position:relative;
-            background:var(--elevated); border:2px solid var(--border); transition:all .4s var(--ease); }
-  .ad-name { font-weight:800; letter-spacing:.06em; font-size:.8rem; }
-  .ad-role { font-size:.65rem; color:var(--text-3); text-transform:uppercase; letter-spacing:.08em; margin-bottom:.45rem; }
-  .ad-chip { display:inline-block; font-size:.65rem; font-weight:700; padding:.12rem .5rem; border-radius:999px; background:var(--elevated); color:var(--text-3); }
-  .ad-why { font-size:.68rem; color:var(--text-2); margin-top:.4rem; line-height:1.3; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-  .v-approve .ad-ava { border-color:var(--green); color:var(--green); box-shadow:var(--glow-green); animation:adPulseG 2.4s var(--ease) infinite; }
-  .v-approve .ad-chip { background:rgba(0,230,118,.15); color:var(--green); }
-  .v-approve { border-color:rgba(0,230,118,.35); }
-  .v-veto .ad-ava { border-color:var(--red); color:var(--red); box-shadow:var(--glow-red); animation:adPulseR 1.6s var(--ease) infinite, adShake .5s var(--ease) 1; }
-  .v-veto .ad-chip { background:rgba(255,61,87,.15); color:var(--red); }
-  .v-veto { border-color:rgba(255,61,87,.35); }
-  .v-abstain .ad-ava { border-color:var(--blue); color:var(--blue); }
-  .v-abstain .ad-chip { background:rgba(59,130,246,.15); color:var(--blue); }
-  .v-idle { opacity:.55; }
-  .v-idle .ad-ava { animation:adBreath 3.5s var(--ease) infinite; }
-  @keyframes adPulseG { 0%,100% { box-shadow:0 0 0 0 rgba(0,230,118,.5); } 70% { box-shadow:0 0 0 12px rgba(0,230,118,0); } }
-  @keyframes adPulseR { 0%,100% { box-shadow:0 0 0 0 rgba(255,61,87,.55); } 70% { box-shadow:0 0 0 12px rgba(255,61,87,0); } }
-  @keyframes adBreath { 50% { transform:scale(.94); opacity:.7; } }
-  @keyframes adShake { 20%,60% { transform:translateX(-3px); } 40%,80% { transform:translateX(3px); } }
-  .ad-radar::before { content:''; position:absolute; inset:-2px; border-radius:50%; background:conic-gradient(from 0deg, rgba(59,130,246,.55), transparent 35%); animation:spin 2.2s linear infinite; }
-  .ad-radar span { position:relative; }
-  .ad-pipe.sweep .ad-node { animation:adIn .55s var(--ease) both; animation-delay:calc(var(--i) * 140ms); }
-  .ad-pipe.sweep .ad-node .ad-dot { animation:adFlow .5s var(--ease) both; animation-delay:calc(var(--i) * 140ms + 300ms); }
-  @keyframes adIn { 0% { transform:translateY(10px) scale(.96); opacity:.2; } 60% { transform:translateY(-4px) scale(1.02); opacity:1; } 100% { transform:none; } }
-  @keyframes adFlow { 0% { opacity:0; transform:translateX(-6px); } 30% { opacity:1; } 100% { opacity:0; transform:translateX(14px); } }
-  .ad-verdict { margin:1rem 0 .25rem; padding:.7rem 1rem; border-radius:12px; border:1px solid var(--border); background:var(--elevated); font-size:.875rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
-  .ad-verdict.go { border-color:rgba(0,230,118,.45); background:rgba(0,230,118,.07); animation:adGlow 2.5s var(--ease) infinite; }
-  .ad-verdict.no { border-color:rgba(255,61,87,.4); background:rgba(255,61,87,.06); }
-  @keyframes adGlow { 50% { box-shadow:var(--glow-green); } }
-  .ad-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:1.25rem; margin-top:1.25rem; }
-  @media (max-width:900px) { .ad-grid { grid-template-columns:1fr; } }
-  .ad-h3 { font-size:1rem; margin:0 0 .6rem; display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
-  .ad-acct { border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.9rem 1rem; margin-bottom:1rem; }
-  .ad-acct-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem 1.2rem; }
-  .ad-acct-bal { font-family:var(--font-mono); font-size:1.6rem; font-weight:700; }
-  .ad-acct-st { display:flex; gap:1rem; flex-wrap:wrap; font-size:.75rem; color:var(--text-2); }
-  .ad-acct-st b { font-family:var(--font-mono); color:var(--text); font-weight:600; }
-  .ad-eq { width:100%; height:110px; display:block; margin-top:.6rem; }
-  .ad-eq .base { stroke:var(--border); stroke-dasharray:4 4; stroke-width:1; }
-  .ad-eq .ln { fill:none; stroke-width:2; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
-  .ad-eq.up .ln { stroke:var(--green); } .ad-eq.dn .ln { stroke:var(--red); } .ad-eq.flat .ln { stroke:var(--blue); }
-  .ad-eq .ar { opacity:.18; } .ad-eq.up .ar { fill:var(--green); } .ad-eq.dn .ar { fill:var(--red); } .ad-eq.flat .ar { fill:var(--blue); }
-  .ad-ring .bal { font-family:var(--font-mono); font-size:.72rem; margin-top:.15rem; }
-  .ad-rings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
-  .ad-ring { border:1px solid var(--border); background:var(--card); border-radius:14px; padding:.75rem; text-align:center; }
-  .ad-ring svg { transform:rotate(-90deg); }
-  .ad-ring .bg { fill:none; stroke:var(--border); stroke-width:6; }
-  .ad-ring .fg { fill:none; stroke-width:6; stroke-linecap:round; stroke-dasharray:213.6; stroke-dashoffset:var(--off); animation:adRingIn 1.4s var(--ease) both; }
-  @keyframes adRingIn { from { stroke-dashoffset:213.6; } to { stroke-dashoffset:var(--off); } }
-  .ad-ring .wrap { position:relative; width:84px; height:84px; margin:0 auto .4rem; }
-  .ad-ring .mid { position:absolute; inset:0; display:grid; place-items:center; font-family:var(--font-mono); font-size:.8rem; line-height:1.1; }
-  .ad-ring.collecting .fg { stroke:var(--blue); } .ad-ring.pass .fg { stroke:var(--green); } .ad-ring.kill .fg { stroke:var(--red); }
-  .ad-ring.kill { animation:adPulseR 1.8s infinite; }
-  .ad-ring .t { font-size:.75rem; font-weight:700; } .ad-ring .s { font-size:.7rem; color:var(--text-2); }
-  .ad-tiles { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; margin-top:.75rem; }
-  .ad-tiles .tile { padding:.75rem; } .ad-tiles .v { font-size:1.25rem; font-weight:700; }
-  .ad-chk { font-size:.75rem; font-weight:400; color:var(--text-2); display:flex; gap:.3rem; align-items:center; margin-left:auto; }
-  .ad-feed { max-height:430px; overflow:auto; display:flex; flex-direction:column; gap:.45rem; padding-right:.25rem; }
-  .ad-item { display:grid; grid-template-columns:auto 1fr auto; gap:.6rem; align-items:center; border:1px solid var(--border); background:var(--card); border-radius:12px; padding:.5rem .7rem; font-size:.8rem; }
-  .ad-item.new { animation:adSlide .6s var(--ease) both, adFlash 1.8s var(--ease) 1; }
-  .ad-item.dim { opacity:.55; }
-  @keyframes adSlide { from { opacity:0; transform:translateX(-14px); } to { opacity:1; transform:none; } }
-  @keyframes adFlash { 0% { border-color:var(--purple); box-shadow:var(--glow-purple); } 100% { border-color:var(--border); box-shadow:none; } }
-  .ad-dots { display:flex; gap:3px; margin-top:.25rem; }
-  .ad-dots i { width:9px; height:9px; border-radius:50%; background:var(--border); display:inline-block; }
-  .ad-dots i.APPROVE { background:var(--green); } .ad-dots i.VETO { background:var(--red); } .ad-dots i.ABSTAIN { background:var(--blue); opacity:.6; }
-  .ad-empty { text-align:center; color:var(--text-3); padding:2rem 1rem; border:1px dashed var(--border); border-radius:12px; }
-  .ad-empty .ad-ava { margin-bottom:.6rem; }
-  /* ---- Motion layer (whole dashboard). The theme switches all of it off for "reduce motion". ---- */
-  .tabs { position:sticky; }
-  .tabs.has-ind .tab[aria-selected=true] { background:transparent; }
-  .tab { position:relative; z-index:1; transition:color .25s var(--ease), background .25s var(--ease), transform .15s var(--ease); }
-  .tab:active { transform:scale(.96); }
-  .tab-ind { position:absolute; top:.35rem; bottom:.35rem; left:0; width:0; border-radius:10px; z-index:0;
-             background:var(--grad-primary); box-shadow:var(--glow-blue); transition:left .35s cubic-bezier(.65,0,.35,1), width .35s cubic-bezier(.65,0,.35,1); }
-  .page.on > * { animation:mxIn .5s var(--ease) both; }
-  .page.on > *:nth-child(2) { animation-delay:.06s; } .page.on > *:nth-child(3) { animation-delay:.12s; }
-  .page.on > *:nth-child(4) { animation-delay:.18s; } .page.on > *:nth-child(n+5) { animation-delay:.24s; }
-  .page.on .bento-grid > * { animation:mxIn .55s var(--ease) both; }
-  .page.on .bento-grid > *:nth-child(2) { animation-delay:.07s; } .page.on .bento-grid > *:nth-child(3) { animation-delay:.14s; }
-  .page.on .bento-grid > *:nth-child(4) { animation-delay:.21s; }
-  @keyframes mxIn { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
-  .bento, .st-card, .tile, .section.glass { transition:transform .3s var(--ease), box-shadow .3s var(--ease), border-color .3s var(--ease); }
-  .bento { position:relative; overflow:hidden; }
-  .bento:hover, .st-card:hover, .tile:hover { transform:translateY(-3px); box-shadow:var(--shadow-glass-lg); }
-  .bento::after { content:''; position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity .4s;
-                  background:linear-gradient(115deg, transparent 30%, rgba(139,92,246,.10) 45%, rgba(59,130,246,.12) 55%, transparent 70%);
-                  background-size:250% 100%; }
-  .bento:hover::after { opacity:1; animation:mxSheen 1.4s var(--ease); }
-  @keyframes mxSheen { from { background-position:120% 0; } to { background-position:-20% 0; } }
-  .stat-value, .tile .v { display:inline-block; transition:color .4s; }
-  .mx-bump { animation:mxBump .6s var(--ease); }
-  .mx-up { animation:mxBump .6s var(--ease), mxUp 1.4s var(--ease); }
-  .mx-down { animation:mxBump .6s var(--ease), mxDown 1.4s var(--ease); }
-  @keyframes mxBump { 30% { transform:scale(1.08); } }
-  @keyframes mxUp { 0%,40% { color:var(--green); text-shadow:var(--glow-green); } }
-  @keyframes mxDown { 0%,40% { color:var(--red); text-shadow:var(--glow-red); } }
-  .mx-row { animation:mxRow .5s var(--ease) both; }
-  .mx-row.mx-new td { animation:mxFlash 2s var(--ease); }
-  @keyframes mxRow { from { opacity:0; transform:translateX(-10px); } to { opacity:1; transform:none; } }
-  @keyframes mxFlash { 0% { background:rgba(139,92,246,.18); } 100% { background:transparent; } }
-  .table tbody tr { transition:background .2s; }
-  .table tbody tr:hover td { background:rgba(59,130,246,.05); }
-  .ev.mx-row { animation:mxRow .45s var(--ease) both; }
-  .risk-box { animation:mxDrop .45s var(--ease) both; }
-  @keyframes mxDrop { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:none; } }
-  .status-dot { position:relative; }
-  .status-dot-green::after, .status-dot-red::after { content:''; position:absolute; inset:0; border-radius:50%; animation:mxPing 1.8s var(--ease) infinite; }
-  .status-dot-green::after { box-shadow:0 0 0 0 rgba(0,230,118,.6); }
-  .status-dot-red::after { box-shadow:0 0 0 0 rgba(255,61,87,.6); animation-duration:1.1s; }
-  @keyframes mxPing { 70%,100% { box-shadow:0 0 0 7px rgba(0,0,0,0); } }
-  .btn { position:relative; overflow:hidden; transition:transform .12s var(--ease), box-shadow .25s var(--ease), background .25s; }
-  .btn:active { transform:scale(.96); }
-  .mx-ripple { position:absolute; border-radius:50%; pointer-events:none; background:rgba(255,255,255,.35); transform:scale(0); animation:mxRipple .6s ease-out forwards; }
-  @keyframes mxRipple { to { transform:scale(3); opacity:0; } }
-  .kill { animation:mxKill 2.8s var(--ease) infinite; }
-  @keyframes mxKill { 50% { box-shadow:0 0 22px rgba(255,61,87,.45); } }
-  .logo-mark { animation:mxFloat 4s var(--ease) infinite; }
-  @keyframes mxFloat { 50% { transform:translateY(-2px) rotate(-4deg); box-shadow:var(--glow-purple); } }
-  .badge { transition:transform .2s var(--ease); }
-  .badge:hover { transform:scale(1.06); }
-  .toggle-flip, .bl-switch input { transition:transform .2s; }
-  .bl-switch input:checked { transform:scale(1.1); }
-  /* ---- Motion layer v2 (performance pass): GPU-friendly, switchable Full / Lite / Off ---- */
-  /* Speed: no animated layer sits under a blur. Glass cards drop backdrop blur (the main cost in
-     Edge, because the candle chart behind them redraws every frame) and get a slightly more solid background; the
-     theme's full-page background shift is replaced by layers that only move with transform/opacity. Off also hides
-     the moving candle chart. */
-  .glass { backdrop-filter:none; -webkit-backdrop-filter:none; background:rgba(18,18,26,.88); }
-  .navbar { backdrop-filter:none; -webkit-backdrop-filter:none; background:rgba(11,11,12,.94); }
-  .tabs { backdrop-filter:none; background:rgba(18,18,26,.9); }
-  body { animation:none; }
-  #bg2 { filter:none; }
-  html[data-motion=off] #bg, html[data-motion=off] #bg2, html[data-motion=off] #mk, html[data-motion=off] #flash { display:none; }
-  html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] *::after { animation:none !important; transition:none !important; }
-  html.mx-paused *, html.mx-paused *::before, html.mx-paused *::after,
-  .mx-offscreen, .mx-offscreen *, .mx-offscreen::before, .mx-offscreen::after { animation-play-state:paused !important; }
-  /* background (Full only): soft colour glows + perspective grid + light sweep, all transform-animated */
-  #mxBg { position:fixed; inset:0; z-index:0; pointer-events:none; overflow:hidden; display:none; contain:strict; }
-  html[data-motion=full] #mxBg { display:block; }
-  #mxBg i { position:absolute; width:70vmax; height:70vmax; border-radius:50%; will-change:transform; }
-  #mxBg i:nth-child(1) { background:radial-gradient(circle, rgba(59,130,246,.20), transparent 62%); left:-25vmax; top:-30vmax; animation:mxBlob1 22s ease-in-out infinite alternate; }
-  #mxBg i:nth-child(2) { background:radial-gradient(circle, rgba(139,92,246,.20), transparent 62%); right:-28vmax; top:0; animation:mxBlob2 26s ease-in-out infinite alternate; }
-  #mxBg i:nth-child(3) { background:radial-gradient(circle, rgba(0,230,118,.09), transparent 62%); left:15vw; bottom:-40vmax; animation:mxBlob3 30s ease-in-out infinite alternate; }
-  @keyframes mxBlob1 { to { transform:translate3d(30vw, 22vh, 0) scale(1.2); } }
-  @keyframes mxBlob2 { to { transform:translate3d(-26vw, 30vh, 0) scale(.85); } }
-  @keyframes mxBlob3 { to { transform:translate3d(-18vw, -26vh, 0) scale(1.25); } }
-  #mxBg u { position:absolute; left:0; right:0; bottom:0; height:45vh; overflow:hidden; perspective:600px;
-            -webkit-mask-image:linear-gradient(to top, #000, transparent); mask-image:linear-gradient(to top, #000, transparent); }
-  #mxBg u b { position:absolute; left:-50%; right:-50%; top:0; height:200%; transform-origin:50% 0; will-change:transform;
-              background-image:linear-gradient(rgba(59,130,246,.10) 1px, transparent 1px), linear-gradient(90deg, rgba(59,130,246,.10) 1px, transparent 1px);
-              background-size:56px 56px; animation:mxGrid 3s linear infinite; }
-  @keyframes mxGrid { from { transform:rotateX(60deg) translate3d(0, -56px, 0); } to { transform:rotateX(60deg) translate3d(0, 0, 0); } }
-  #mxBg s { position:absolute; left:0; right:0; top:0; height:140px; will-change:transform;
-            background:linear-gradient(to bottom, transparent, rgba(139,92,246,.07), transparent); animation:mxScan 10s linear infinite; }
-  @keyframes mxScan { from { transform:translate3d(0, -140px, 0); } to { transform:translate3d(0, 110vh, 0); } }
-  /* glowing borders: sections pulse (opacity only); the 4 stat cards get a rotating ring (one small rotating layer each) */
-  html:not([data-motion=off]) .section.glass { position:relative; }
-  html:not([data-motion=off]) .section.glass::before { content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; pointer-events:none; z-index:1;
-      background:linear-gradient(120deg, rgba(59,130,246,.75), rgba(139,92,246,.75) 40%, transparent 60%, rgba(0,230,118,.45));
-      -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; opacity:.45; }
-  html[data-motion=full] .section.glass::before { animation:mxEdge 3.5s ease-in-out infinite; will-change:opacity; }
-  html[data-motion=full] .page.on .section.glass:nth-of-type(2n)::before { animation-delay:-1.7s; }
-  @keyframes mxEdge { 50% { opacity:1; } }
-  .mx-ring { position:absolute; inset:0; border-radius:inherit; padding:1px; pointer-events:none; z-index:1; overflow:hidden; display:none;
-             -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; }
-  html:not([data-motion=off]) .mx-ring { display:block; }
-  .mx-ring i { position:absolute; left:50%; top:50%; width:150%; aspect-ratio:1; margin:-75% 0 0 -75%; will-change:transform;
-               background:conic-gradient(transparent 0 60%, #3b82f6 75%, #8b5cf6 83%, #00e676 90%, transparent 96%); }
-  html[data-motion=full] .mx-ring i { animation:mxRot 4.5s linear infinite; }
-  @keyframes mxRot { to { transform:rotate(360deg); } }
-  html[data-motion=full] .gradient-text { background-size:220% 100%; background-image:linear-gradient(90deg, #3b82f6, #8b5cf6, #00e676, #3b82f6); animation:mxShimmer 5s linear infinite; }
-  @keyframes mxShimmer { to { background-position:-220% 0; } }
-  html[data-motion=full] .section-title svg { animation:mxIcon 2.6s ease-in-out infinite; will-change:transform; }
-  @keyframes mxIcon { 50% { transform:scale(1.18); } }
-  .stat-label::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--green); margin-right:.45rem; box-shadow:var(--glow-green); vertical-align:middle; }
-  html[data-motion=full] .stat-label::before { animation:mxBlink 1.6s ease-in-out infinite; }
-  @keyframes mxBlink { 50% { opacity:.25; } }
-  /* sparklines + equalizers in the stat cards */
-  .mx-spark { position:absolute; left:0; right:0; bottom:0; height:46%; pointer-events:none; opacity:.9; }
-  html[data-motion=off] .mx-spark, html[data-motion=off] .mx-eq { display:none; }
-  .mx-spark .ln { fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-  .mx-wave { position:absolute; inset:0; overflow:hidden; }
-  .mx-wave svg { position:absolute; left:0; top:0; width:200%; height:100%; }
-  html[data-motion=full] .mx-wave svg { animation:mxWave 3s linear infinite; will-change:transform; }
-  @keyframes mxWave { to { transform:translateX(-50%); } }
-  .mx-pip { position:absolute; width:8px; height:8px; margin:-4px 0 0 -4px; border-radius:50%; background:currentColor; box-shadow:0 0 8px currentColor; }
-  html[data-motion=full] .mx-pip { animation:mxDot 1.4s ease-in-out infinite; will-change:transform, opacity; }
-  @keyframes mxDot { 50% { transform:scale(1.9); opacity:.45; } }
-  .mx-eq { position:absolute; right:1rem; bottom:1rem; display:flex; gap:3px; align-items:flex-end; height:28px; }
-  .mx-eq i { width:4px; height:28px; border-radius:2px; background:var(--grad-primary); transform-origin:50% 100%; transform:scaleY(.4); will-change:transform; }
-  html[data-motion=full] .mx-eq i { animation:mxEq 1s ease-in-out infinite; }
-  .mx-eq i:nth-child(2) { animation-delay:-.2s; } .mx-eq i:nth-child(3) { animation-delay:-.5s; } .mx-eq i:nth-child(4) { animation-delay:-.7s; } .mx-eq i:nth-child(5) { animation-delay:-.35s; }
-  @keyframes mxEq { 0%,100% { transform:scaleY(.2); } 50% { transform:scaleY(1); } }
-  .bento > *:not(.mx-ring):not(.mx-spark):not(.mx-eq) { position:relative; z-index:2; }
-  /* live ticker */
-  .mx-ticker { position:relative; overflow:hidden; margin:0 0 1rem; border:1px solid var(--border); border-radius:12px; background:rgba(18,18,26,.85); height:34px; contain:content;
-               -webkit-mask-image:linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image:linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
-  html[data-motion=off] .mx-ticker { display:none; }
-  .mx-ticker .tr { position:absolute; white-space:nowrap; top:0; line-height:34px; font-family:var(--font-mono); font-size:.75rem; color:var(--text-2); will-change:transform; animation:mxTick 50s linear infinite; }
-  html[data-motion=lite] .mx-ticker .tr { animation-duration:90s; }
-  .mx-ticker .tr span { margin-right:2.5rem; } .mx-ticker .tr b { margin-right:.4rem; }
-  @keyframes mxTick { from { transform:translate3d(0,0,0); } to { transform:translate3d(-50%,0,0); } }
-  .mx-ecg { width:90px; height:22px; } .mx-ecg path { fill:none; stroke:var(--green); stroke-width:1.6; stroke-dasharray:180; }
-  html[data-motion=full] .mx-ecg path { animation:mxEcg 1.8s linear infinite; }
-  html[data-motion=off] .mx-ecg { display:none; }
-  @keyframes mxEcg { from { stroke-dashoffset:180; } to { stroke-dashoffset:-180; } }
-  /* open positions only (few rows): glowing P/L */
-  html[data-motion=full] #pos .text-green { animation:mxGlowG 2.2s ease-in-out infinite; }
-  html[data-motion=full] #pos .text-red { animation:mxGlowR 2.2s ease-in-out infinite; }
-  @keyframes mxGlowG { 50% { text-shadow:0 0 10px rgba(0,230,118,.9); } }
-  @keyframes mxGlowR { 50% { text-shadow:0 0 10px rgba(255,61,87,.9); } }
-  .table-wrap { position:relative; }
-  html[data-motion=full] .table-wrap::after { content:''; position:absolute; left:0; right:0; top:0; height:2px; pointer-events:none; will-change:opacity;
-      background:linear-gradient(90deg, transparent, var(--blue), var(--purple), transparent); animation:mxEdge 3s ease-in-out infinite; opacity:.3; }
-  .stat-value { text-shadow:0 0 18px rgba(59,130,246,.35); }
-  /* motion switch */
-  .mx-switch { display:inline-flex; border:1px solid var(--border); border-radius:10px; overflow:hidden; background:rgba(18,18,26,.9); }
-  .mx-switch button { border:0; background:transparent; color:var(--text-3); font:inherit; font-size:.7rem; font-weight:700; padding:.35rem .55rem; cursor:pointer; letter-spacing:.04em; }
-  .mx-switch button[aria-pressed=true] { background:var(--grad-primary); color:#fff; }
-  .mx-switch span { font-size:.65rem; color:var(--text-3); padding:0 .4rem 0 .55rem; align-self:center; }
-  /* AI Desk tab: lighter in Lite (no per-agent pulses) */
-  html[data-motion=lite] .ad-ava, html[data-motion=lite] .ad-radar::before, html[data-motion=lite] .ad-ring.kill, html[data-motion=lite] .ad-verdict.go { animation:none !important; }
-</style>
+<link rel="stylesheet" href="/static/scalpforge.css">
 </head>
 <body>
-<canvas id="bg2" aria-hidden="true"></canvas>
-<canvas id="bg" aria-hidden="true"></canvas>
-<canvas id="mk" aria-hidden="true"></canvas>
-<div class="toast-stack" id="toasts"></div>
+<canvas id="backdrop" aria-hidden="true"></canvas>
+<div class="toast-stack" id="toasts" role="status" aria-live="polite"></div>
 
-<nav class="navbar">
+<nav class="navbar" aria-label="Main navigation">
   <div class="navbar-inner">
-    <div class="logo">
-      <div class="logo-mark" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="#fff"/>
-        </svg>
+    <div class="nav-left">
+      <a class="brand" href="#dashboard" aria-label="ScalpForge dashboard"><svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect x="2" y="2" width="40" height="40" rx="10" fill="url(#lg1)"/><g fill="#fff"><path d="M20 14h4v18h-4zM21 10h2v4h-2zM21 32h2v4h-2z"/><path opacity=".85" d="M12 20h4v10h-4zM13 17h2v3h-2zM13 30h2v3h-2z"/><path opacity=".7" d="M28 16h4v14h-4zM29 13h2v3h-2zM29 30h2v3h-2z"/></g><circle cx="35" cy="35" r="8.5" fill="#22d3ee" stroke="#0b0b0c" stroke-width="2.5"/><path d="M36.2 29.6 31.6 35.8h3.4l-1.2 4.6 4.6-6.2H35z" fill="#0b0b0c"/></svg>
+      <span class="brand-words"><span class="brand-name">Scalp<span class="gradient-text">Forge</span></span><span class="brand-sub">by TradeForge</span></span></a>
+      <div class="nav-links">
+        <a class="nav-link" href="#dashboard" data-page="dashboard"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>Dashboard</a>
+        <a class="nav-link" href="#results" data-page="results"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/></svg>Results</a>
+        <a class="nav-link" href="#ai" data-page="ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>AI Desk</a>
+        <a class="nav-link" href="#strategies" data-page="strategies"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg>Strategies</a>
+        <a class="nav-link" href="#settings" data-page="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Settings</a>
       </div>
-      <span>Scalp<span class="gradient-text">Forge</span></span>
-      <span class="logo-sub">by TradeForge</span>
     </div>
     <div class="nav-right">
-      <button class="bgt" type="button" aria-label="Toggle decorative background" title="Toggle background candles">&#9681;</button>
-      <span class="live"><span class="status-dot status-dot-yellow" id="liveDot"></span><span id="liveText">Connecting…</span></span>
-      <button class="btn btn-ghost" id="tgBtn" title="Send a test message to Telegram">Test Telegram</button>
-      <button class="btn btn-ghost" id="botBtn">…</button>
-      <button class="btn btn-danger kill" id="killBtn">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
-        Kill switch
-      </button>
+      <button class="icon-btn only-wide bg-btn" type="button" title="Show or hide the moving background" aria-label="Moving background"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v4"/><rect width="4" height="6" x="7" y="9" rx="1"/><path d="M9 15v2"/><path d="M17 3v2"/><rect width="4" height="8" x="15" y="5" rx="1"/><path d="M17 13v3"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/></svg></button>
+      <span class="badge badge-yellow" id="mode"><span class="status-dot status-dot-yellow" id="modeDot"></span><span id="modeText">CONNECTING</span></span>
+      <button class="nav-btn bot-btn" type="button" id="botBtn">…</button>
+      <button class="nav-btn kill" type="button" id="killBtn" title="Stop new orders and close every ScalpForge position" aria-label="Kill switch"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span>Kill<span class="kill-word"> switch</span></span></button>
+      <button class="icon-btn" type="button" id="menuBtn" aria-label="Toggle menu" aria-expanded="false" aria-controls="menu"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     </div>
+  </div>
+  <div class="mobile-menu" id="menu" hidden>
+        <a class="nav-link" href="#dashboard" data-page="dashboard"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>Dashboard</a>
+        <a class="nav-link" href="#results" data-page="results"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/></svg>Results</a>
+        <a class="nav-link" href="#ai" data-page="ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>AI Desk</a>
+        <a class="nav-link" href="#strategies" data-page="strategies"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg>Strategies</a>
+        <a class="nav-link" href="#settings" data-page="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Settings</a>
+    <div class="mobile-foot"><button class="nav-btn bot-btn" type="button">…</button><button class="nav-btn bg-btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v4"/><rect width="4" height="6" x="7" y="9" rx="1"/><path d="M9 15v2"/><path d="M17 3v2"/><rect width="4" height="8" x="15" y="5" rx="1"/><path d="M17 13v3"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/></svg>Background</button></div>
   </div>
 </nav>
 
 <main class="container">
-  <div class="header-row">
-    <div>
-      <h1 class="page-title">Scalping <span class="gradient-text">Dashboard</span></h1>
-      <div class="subtitle" id="meta">Loading…</div>
-    </div>
-    <button class="btn btn-success" id="resetBtn" style="display:none">Reset kill switch</button>
-  </div>
-
   <div id="alerts"></div>
-  <nav class="tabs" role="tablist" aria-label="Dashboard pages">
-    <button class="tab" role="tab" data-page="overview">Overview</button>
-    <button class="tab" role="tab" data-page="strategies">Strategies</button>
-    <button class="tab" role="tab" data-page="watch">Watch-only <span class="tab-n" id="watchCount"></span></button>
-    <button class="tab" role="tab" data-page="ai">AI</button>
-    <button class="tab" role="tab" data-page="settings">Trade settings</button>
-    <button class="tab" role="tab" data-page="aidesk">AI Desk</button>
-    <button class="tab" role="tab" data-page="activity">Activity</button>
-    <button class="tab" role="tab" data-page="backtest">Backtest</button>
-  </nav>
 
-  <div class="page" data-page="overview" role="tabpanel">
-  <!-- Stat tiles -->
-  <div class="bento-grid">
-    <div class="glass glass-hover bento"><span class="stat-label">Account</span><span class="stat-value" id="acc">–</span><span class="stat-sub" id="accSub"></span></div>
-    <div class="glass glass-hover bento"><span class="stat-label">Equity</span><span class="stat-value" id="eq">–</span><span class="stat-sub" id="eqSub"></span></div>
-    <div class="glass glass-hover bento"><span class="stat-label">Today P/L</span><span class="stat-value" id="pl">–</span><span class="stat-sub" id="plSub"></span></div>
-    <div class="glass glass-hover bento"><span class="stat-label">Trading</span><span class="stat-value" id="trading">–</span><span class="stat-sub" id="tradingSub"></span></div>
-  </div>
-
-  <!-- Jobs + limits -->
-  <div class="panel-grid wide-left">
-    <section class="section glass">
-      <div class="section-head">
-        <h2 class="section-title">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          Trading jobs
-        </h2>
+  <div class="page" data-page="dashboard">
+    <header class="page-head"><h1>Scalping <span class="gradient-text">Dashboard</span></h1><p id="headline">Connecting to ScalpForge…</p></header>
+    <div class="bento-grid"><div class="glass glass-hover bento"><span class="stat-label">Equity</span><span class="stat-value" id="eq">–</span><span class="stat-sub" id="eqSub"></span></div><div class="glass glass-hover bento"><span class="stat-label">Today P/L</span><span class="stat-value" id="pl">–</span><span class="stat-sub" id="plSub"></span></div><div class="glass glass-hover bento"><span class="stat-label">Open trades</span><span class="stat-value" id="open">–</span><span class="stat-sub" id="openSub"></span></div><div class="glass glass-hover bento"><span class="stat-label">Paper trades closed</span><span class="stat-value" id="paper">–</span><span class="stat-sub" id="paperSub"></span></div></div>
+    <div class="cols">
+      <div class="stack">
+        <section class="glass">
+<div class="card-head"><h2>Running now</h2><div class="card-side"><a href="#strategies">Change</a></div></div>
+<div class="table-wrap"><table class="table"><thead><tr><th>Setup</th><th>Mode</th><th class="num opt">Backtest</th><th class="num">Closed</th><th class="num opt">Win %</th><th class="num">Avg R</th></tr></thead><tbody id="jobs"></tbody></table></div><p class="note end" id="jobsNote"></p>
+</section>
+        <section class="glass">
+<div class="card-head"><h2>Open positions</h2><div class="card-side">ScalpForge trades only</div></div>
+<div class="table-wrap"><table class="table"><thead><tr><th class="opt">Opened</th><th>Market</th><th>Side</th><th class="num opt">Lots</th><th class="num opt">Entry</th><th class="num">Stop</th><th class="num">Target</th><th class="num">P/L</th></tr></thead><tbody id="pos"></tbody></table></div><div id="pendBox" hidden><p class="note" style="margin:1.25rem 0 .5rem"><b>Waiting orders</b> (not filled yet)</p><div class="table-wrap"><table class="table"><thead><tr><th class="opt">Expires</th><th>Market</th><th>Order</th><th class="num opt">Lots</th><th class="num">Price</th><th class="num">Stop</th><th class="num">Target</th></tr></thead><tbody id="pend"></tbody></table></div></div>
+</section>
+        <section class="glass">
+<div class="card-head"><h2>Closed today</h2><div class="card-side"><span id="closedSum"></span></div></div>
+<div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Market</th><th class="num">Lots</th><th class="num">P/L</th></tr></thead><tbody id="deals"></tbody></table></div>
+</section>
       </div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Held-out avg R</th><th>Backtest</th><th class="num">Live: closed · win % · avg R</th><th class="num">Avg slippage</th></tr></thead><tbody id="jobs"></tbody></table></div>
-      <p class="foot-note" id="jobsNote"></p>
-    </section>
-    <section class="section glass">
-      <div class="section-head">
-        <h2 class="section-title">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          Safety limits
-        </h2>
-      </div>
-      <div class="kv" id="limits"></div>
-    </section>
-  </div>
-
-  <!-- Positions -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-        Open positions
-      </h2>
-      <span class="text-3" style="font-size:.8125rem">ScalpForge trades only (magic 880088)</span>
-    </div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Opened</th><th>Ticket</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Stop loss</th><th class="num">Take profit</th><th class="num">P/L</th></tr></thead><tbody id="pos"></tbody></table></div>
-    <div id="pendBox" style="display:none;margin-top:1rem">
-      <div class="label" style="margin-bottom:.5rem">Waiting orders (not filled yet)</div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>Expires</th><th>Ticket</th><th>Symbol</th><th>Order</th><th class="num">Lots</th><th class="num">Price</th><th class="num">Stop loss</th><th class="num">Take profit</th></tr></thead><tbody id="pend"></tbody></table></div>
-    </div>
-  </section>
-
-  <!-- Closed today -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-        Closed today
-      </h2>
-      <span class="text-3" style="font-size:.8125rem" id="closedSum"></span>
-    </div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Symbol</th><th class="num">Lots</th><th class="num">P/L</th></tr></thead><tbody id="deals"></tbody></table></div>
-  </section>
-
-  <div class="risk-box">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-    <span>ScalpForge trades on its own, on DEMO accounts only; real accounts are refused in code. On the last held-out backtest no strategy beat the spread, so treat anything it does as a forward test. Past results do not predict future results.</span>
-  </div>
-
-  </div>
-
-  <div class="page" data-page="strategies" role="tabpanel">
-  <!-- Strategies -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-        Strategies
-      </h2>
-      <div class="controls">
-        <span class="text-3" style="font-size:.8125rem" id="stState"></span>
-        <button class="btn btn-ghost" id="stReset">Undo changes</button>
-        <button class="btn btn-primary" id="stSave">Save strategies</button>
+      <div class="stack">
+        <section class="glass">
+<div class="card-head"><h2>Safety limits</h2><div class="card-side"><a href="#settings">Settings</a></div></div>
+<div class="kv" id="limits"></div>
+</section>
+        <section class="glass">
+<div class="card-head"><h2>Activity</h2></div>
+<div class="events" id="events" tabindex="0" aria-label="Activity log"></div>
+</section>
       </div>
     </div>
-    <div class="tile hist">Tick the symbol and timeframe each strategy should trade. Scores are from the held-out backtest (newest 30% of history, real spread): <b>Avg R</b> is profit per trade in units of the amount risked, and above 0 means it made money on that test. "Best fit" is the symbol and timeframe that scored highest with 30+ trades. Symbols greyed out are not in ALLOWED_SYMBOLS in .env.</div>
-    <div class="st-grid" id="stGrid"><div class="skeleton" style="height:160px"></div></div>
-    <p class="foot-note" id="stNote"></p>
-  </section>
-
   </div>
 
-  <div class="page" data-page="watch" role="tabpanel">
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-        Watch-only jobs (paper trades)
-      </h2>
+  <div class="page" data-page="results">
+    <header class="page-head"><h1>Paper <span class="gradient-text">Results</span></h1><p>How each setup is doing after costs. Nothing gets a verdict before 50 closed trades.</p></header>
+    <div class="stack">
+      <section class="glass">
+<div class="card-head"><h2>Before and after costs</h2><div class="card-side"><label class="check"><input type="checkbox" id="oldJobs"> <span>Show setups that are switched off</span></label></div></div>
+<p class="note">"Needs" is the win rate that average win and loss need just to break even. Costs are spread plus slippage as a share of the stop. A dash means the trade was logged before costs were stored.</p><div class="table-wrap"><table class="table"><thead><tr><th>Setup</th><th class="num">Trades</th><th class="num">Win %</th><th class="num opt">Needs</th><th class="num opt">Avg win / loss</th><th class="num opt">Before costs</th><th class="num">After costs</th><th class="num opt">Costs % of stop</th><th>Verdict</th></tr></thead><tbody id="costRows"></tbody></table></div>
+</section>
+      <section class="glass">
+<div class="card-head"><h2>Gold evening drift <span class="badge badge-blue">paper only</span></h2></div>
+<p class="note">Buys gold at 18:15 and sells at 21:00 New York time, Sunday to Thursday. It has no stop, so it is scored in % of price. Backtest since 2018: +0.031% a night before costs, +0.007% after. It can never send an order.</p><p id="geVerdict" style="font-weight:600;margin:0 0 .75rem"></p><div class="table-wrap"><table class="table"><thead><tr><th>Night</th><th class="num">Buy</th><th class="num">Sell</th><th class="num opt">Before costs</th><th class="num">After costs</th></tr></thead><tbody id="geRows"></tbody></table></div>
+</section>
     </div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th>Params</th><th class="num">Backtest avg R</th><th>Status</th><th class="num">Paper: closed · win % · avg R</th><th class="num">Avg slippage</th></tr></thead><tbody id="watchJobs"></tbody></table></div>
-    <p class="foot-note" id="watchNote"></p>
-  </section>
-
-  <section class="section glass">
-    <div class="section-head"><h2 class="section-title">Results before and after costs</h2></div>
-    <p class="text-3" style="font-size:.8125rem;margin-bottom:1rem">Every job with closed trades, real demo and paper. "Needs" is the win rate this average win and loss need just to break even. Costs are spread plus slippage as a share of the stop. A dash means older trades were logged before costs were stored. No verdict under 50 trades.</p>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Job</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Needs</th><th class="num">Avg win / loss</th><th class="num">Avg R before costs</th><th class="num">Avg R after costs</th><th class="num">Costs % of stop</th><th>Verdict</th></tr></thead><tbody id="costRows"></tbody></table></div>
-  </section>
-
-  <section class="section glass">
-    <div class="section-head"><h2 class="section-title">Gold evening drift <span class="badge badge-blue" style="margin-left:.5rem">paper only</span></h2></div>
-    <p class="text-3" style="font-size:.8125rem;margin-bottom:1rem">Buys gold at 18:15 and sells at 21:00 New York time, Sunday to Thursday. No stop, so it's scored in % of price. Backtest since 2018: +0.031% a night before costs, +0.007% after. It can never send an order.</p>
-    <div id="geVerdict" style="font-weight:600;margin-bottom:.75rem"></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Night</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Before costs</th><th class="num">After costs</th></tr></thead><tbody id="geRows"></tbody></table></div>
-  </section>
   </div>
 
-  <div class="page" data-page="ai" role="tabpanel">
-  <section class="section glass">
-    <div class="section-head"><h2 class="section-title">AI helpers <span class="badge badge-blue" style="margin-left:.5rem">advisory</span></h2>
-      <div class="controls"><button class="btn btn-primary" id="aiJournalBtn">Write today's journal</button></div></div>
-    <p class="text-3" style="font-size:.8125rem;margin-bottom:1rem">The AI never changes stops, lot sizes or limits. Its pre-trade opinion doesn't block anything: every signal is still paper-traded, and the Results table (Watch-only tab) scores "AI said take" against "AI said skip". News sit-out needs no AI: entries are skipped from 30 minutes before to 30 minutes after a high-impact event for that market's currency.</p>
-    <div id="aiState" style="font-weight:600;margin-bottom:.75rem"></div>
-    <div class="label" style="margin:.5rem 0">High-impact news (gold and NAS100: USD; GER40: EUR and USD)</div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Event</th></tr></thead><tbody id="aiNews"></tbody></table></div>
-    <div class="label" style="margin:1rem 0 .5rem">Latest journal</div>
-    <pre id="aiJournal" class="mono" style="white-space:pre-wrap;font-size:.8125rem;line-height:1.5"></pre>
-  </section>
-  </div>
-
-  <div class="page" data-page="settings" role="tabpanel">
-  <!-- Trade settings -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-        Trade settings
-      </h2>
-      <div class="controls">
-        <span class="text-3" style="font-size:.8125rem" id="ctlState">Saved settings apply from the next signal</span>
-        <button class="btn btn-ghost" id="ctlReset">Undo changes</button>
-        <button class="btn btn-primary" id="ctlSave">Save settings</button>
+  <div class="page" data-page="ai">
+    <header class="page-head"><h1>AI <span class="gradient-text">Desk</span></h1><p>Eight agents vote on every candle, on paper. Unproven: this is a test, not a signal to follow.</p></header>
+    <div class="stack">
+      <section class="glass">
+        <div class="card-head"><h2>Latest vote <span id="adMode"></span></h2><div class="card-side"><span id="adClockBox">Next 5-minute candle in <b class="mono" id="adClock">–:–</b></span></div></div>
+        <div class="seg" id="adSeg" role="group" aria-label="Choose a desk"></div>
+        <div class="agents" id="adPipe"></div>
+        <div class="verdict" id="adVerdict"></div>
+      </section>
+      <div class="cols even">
+        <section class="glass">
+<div class="card-head"><h2>Paper account</h2><div class="card-side"><span id="adAcctDesk"></span></div></div>
+<div id="adAcct"></div>
+</section>
+        <section class="glass">
+<div class="card-head"><h2>Decision feed</h2><div class="card-side"><label class="check"><input type="checkbox" id="adOnlySetups" checked> <span>Setups only</span></label></div></div>
+<div class="feed" id="adFeed" tabindex="0" aria-label="Decision feed"></div>
+</section>
+      </div>
+      <section class="glass">
+<div class="card-head"><h2>All desks</h2></div>
+<div class="table-wrap"><table class="table"><thead><tr><th>Desk</th><th class="num">Balance</th><th class="num">Trades</th><th class="num">Avg R</th><th class="num opt">Test progress</th><th>Status</th></tr></thead><tbody id="adDesks"></tbody></table></div><p class="note end">Backtests: gold +0.05R per trade, walk-forward +0.02R (no proven edge). Bitcoin 4h +0.21R over 83 trades in 2024–26, not enough to prove an edge. <span id="adHead"></span></p>
+</section>
+      <div class="cols even">
+        <section class="glass">
+<div class="card-head"><h2>Daily journal <span class="badge badge-blue">AI</span></h2><div class="card-side"><button class="btn btn-primary btn-sm" type="button" id="aiJournalBtn">Write it now</button></div></div>
+<div id="aiJournal"></div>
+</section>
+        <section class="glass">
+<div class="card-head"><h2>News sit-out</h2></div>
+<p class="note">New entries are skipped from 30 minutes before to 30 minutes after big news: USD for gold and NAS100, EUR and USD for GER40.</p><div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Event</th></tr></thead><tbody id="aiNews"></tbody></table></div><p class="note end" id="aiState"></p>
+</section>
       </div>
     </div>
-    <div class="ctl-grid">
-      <div><label class="label" for="cTp">Take profit (pips)</label><input class="input mono" id="cTp" type="number" min="0" step="1"><div class="ctl-hint" id="hTp">0 = the strategy's tested exit</div></div>
-      <div><label class="label" for="cLot">Lot size per trade</label><input class="input mono" id="cLot" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hLot"></div></div>
-      <div><label class="label" for="cRisk">Risk per trade (%)</label><input class="input mono" id="cRisk" type="number" min="0" max="5" step="0.1"><div class="ctl-hint">0 = fixed lot. Else the lot is sized so a stop-out loses this % of equity (same money on gold, silver, NAS100), up to the lot cap</div></div>
-      <div><label class="label" for="cCap">Lot cap</label><input class="input mono" id="cCap" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hCap"></div></div>
-      <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="ctl-hint" id="hOpen"></div></div>
-      <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="ctl-hint">counted from 00:00 UTC (02:00 your time)</div></div>
-      <div><label class="label" for="cMode">Entry filters</label><select class="input" id="cMode"><option value="strict">Strict (skip when filters say no)</option><option value="relaxed">Relaxed: also paper-trade what strict skips</option></select><div class="ctl-hint">Relaxed trades are paper only for now, shown as "… relaxed" in Results. Stops and limits are the same in both.</div></div>
-      <div><label class="label" for="cEntry">Entry orders</label><select class="input" id="cEntry"><option value="market">Market (enter at once)</option><option value="limit">Limit (wait for a better price)</option><option value="stop">Stop (wait for the move to continue)</option></select><div class="ctl-hint" id="hEntry"></div></div>
-      <div class="pend-only"><label class="label" for="cEAtr">Order distance (ATR)</label><input class="input mono" id="cEAtr" type="number" min="0.05" max="3" step="0.05"><div class="ctl-hint">how far from the price the order waits; 1 ATR = one average candle</div></div>
-      <div class="pend-only"><label class="label" for="cEExp">Order expiry (candles)</label><input class="input mono" id="cEExp" type="number" min="1" max="50" step="1"><div class="ctl-hint">cancelled if not filled by then. A waiting order counts as an open trade</div></div>
-    </div>
-    <label class="bl-switch" style="margin:.25rem 0 .75rem"><input type="checkbox" id="cSpread"> Ignore the spread (take trades even when the spread is wide)</label>
-    <div class="risk-box ctl-warn" id="spreadWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Spread checks are off.</b> Every trade still pays the spread the moment it opens. With a small pip target the spread can be most of the target (BTC: about $39 spread vs a 50-pip / $50 target), so trades start deep in the red. Demo only, stop loss and every other limit still apply.</span></div>
-    <div class="risk-box ctl-warn" id="ctlWarn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span><b>Pip target is on.</b> This replaces the take profit the backtest tested (a multiple of the stop, based on ATR), so live results can differ from the backtest. The stop loss still comes from the strategy and is always sent.</span></div>
-    <p class="foot-note">These can only be set inside the hard limits in .env (MAX_LOT, MAX_POSITIONS). Demo only, the 2% daily loss stop, the stop loss and the spread filter can't be changed here.</p>
-  </section>
-
   </div>
 
-  <div class="page" data-page="aidesk" role="tabpanel">
-  <!-- AI Desk (strategies/ai_desk.py) -->
-  <section class="section glass ad" id="aidesk">
-    <div class="section-head">
-      <h2 class="section-title"><span class="ad-live" id="adLive"></span> AI Desk <span class="badge badge-yellow" style="margin-left:.5rem">paper test · unproven</span></h2>
-      <div class="controls">
-        <div class="ad-clock" id="adClockBox" title="Time until the next M5 candle closes and the desk votes">
-          <svg viewBox="0 0 36 36" width="36" height="36"><circle class="ad-clock-bg" cx="18" cy="18" r="15"/><circle class="ad-clock-fg" id="adClockArc" cx="18" cy="18" r="15"/></svg>
-          <div><div class="label" style="margin:0">next vote</div><div class="mono" id="adClock">–:–</div></div>
+  <div class="page" data-page="strategies">
+    <header class="page-head"><h1>Trading <span class="gradient-text">Strategies</span></h1><p>Tick what ScalpForge may trade on the demo account. Scores come from the newest 30% of price history, after the real spread. Above 0R made money on that test.</p></header>
+    <div class="stack">
+      <section class="glass save-bar"><span id="stState">Loading…</span><div><button class="btn btn-ghost" type="button" id="stReset">Undo</button><button class="btn btn-primary" type="button" id="stSave">Save strategies</button></div></section>
+      <div class="st-grid" id="stGrid"><div class="skeleton" style="height:220px"></div><div class="skeleton" style="height:220px"></div></div>
+      <p class="note end" id="stNote" style="margin:0"></p>
+      <details class="glass"><summary>All backtest results</summary>
+        <p class="note">A candidate needs 100+ test trades, average R above 0, t of 2 or more, and must stay positive with spreads 1.5× wider. "No spread" is the edge before any cost. <span id="btGen"></span></p>
+        <div style="margin-bottom:1rem"><label class="label" for="btFilter">Timeframe</label><select class="input" id="btFilter" style="width:auto;min-width:11rem"><option value="">All</option><option value="M1">M1</option><option value="M5">M5</option></select></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Strategy</th><th>Market</th><th>TF</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Avg R</th><th class="num">t</th><th class="num">1.5× spread</th><th class="num">No spread</th><th>Verdict</th></tr></thead><tbody id="bt"></tbody></table></div>
+      </details>
+    </div>
+  </div>
+
+  <div class="page" data-page="settings">
+    <header class="page-head"><h1>Trade <span class="gradient-text">Settings</span></h1><p>Used for demo trades, from the next signal. Hard limits stay in .env.</p></header>
+    <div class="stack">
+      <section class="glass">
+        <div class="card-head"><h2>Size and entries</h2></div>
+        <div class="form">
+          <div><label class="label" for="cTp">Take profit (pips)</label><input class="input mono" id="cTp" type="number" min="0" step="1"><div class="hint" id="hTp" ></div></div>
+          <div><label class="label" for="cLot">Lot size per trade</label><input class="input mono" id="cLot" type="number" min="0.01" step="0.01"><div class="hint">0.01 up to the lot cap</div></div>
+          <div><label class="label" for="cRisk">Risk per trade (%)</label><input class="input mono" id="cRisk" type="number" min="0" max="5" step="0.1"><div class="hint">0 uses the fixed lot. Otherwise a stop-out loses this % of equity, up to the lot cap</div></div>
+          <div><label class="label" for="cCap">Lot cap</label><input class="input mono" id="cCap" type="number" min="0.01" step="0.01"><div class="hint" id="hCap" ></div></div>
+          <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="hint" id="hOpen" ></div></div>
+          <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="hint">Counted from 02:00 your time</div></div>
+          <div><label class="label" for="cMode">Entry filters</label><select class="input" id="cMode"><option value="strict">Strict</option><option value="relaxed">Relaxed (paper only)</option></select><div class="hint">Relaxed also paper-trades what strict skips, so Results can compare them</div></div>
+          <div><label class="label" for="cEntry">Entry orders</label><select class="input" id="cEntry"><option value="market">Market (at once)</option><option value="limit">Limit (better price)</option><option value="stop">Stop (after a move)</option></select><div class="hint" id="hEntry"></div></div>
+          <div class="pend-only" ><label class="label" for="cEAtr">Order distance (ATR)</label><input class="input mono" id="cEAtr" type="number" min="0.05" max="3" step="0.05"><div class="hint">1 ATR is one average candle</div></div>
+          <div class="pend-only" ><label class="label" for="cEExp">Order expiry (candles)</label><input class="input mono" id="cEExp" type="number" min="1" max="50" step="1"><div class="hint">Cancelled if not filled by then. A waiting order counts as an open trade</div></div>
         </div>
-        <span id="adMode"></span>
-      </div>
+        <label class="check" style="margin-bottom:1rem"><input type="checkbox" id="cSpread"> <span>Ignore the spread (take trades even when it is wide)</span></label>
+        <div class="alert" id="spreadWarn" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Spread checks are off.</b> Every trade still pays the spread when it opens, so with a small pip target it can start deep in the red. Stops and every other limit still apply.</span></div>
+        <div class="alert" id="ctlWarn" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Pip target is on.</b> It replaces the take profit the backtest used, so live results can differ. The stop loss still comes from the strategy.</span></div>
+        <div class="save-bar"><span id="ctlState">Saved settings apply from the next signal</span><div><button class="btn btn-ghost" type="button" id="ctlReset">Undo</button><button class="btn btn-primary" type="button" id="ctlSave">Save settings</button></div></div>
+      </section>
+      <div class="cols even"><section class="glass">
+<div class="card-head"><h2>Connection</h2></div>
+<div class="kv" id="conn"></div>
+</section><section class="glass">
+<div class="card-head"><h2>Telegram</h2><div class="card-side"><span id="tgState"></span></div></div>
+<p class="note">Send a test message to check that alerts reach your phone.</p><button class="btn btn-ghost" type="button" id="tgBtn">Send a test message</button>
+</section></div>
     </div>
-    <div class="ad-seg" id="adSeg" role="tablist" aria-label="Desk"></div>
-    <div class="ad-pipe" id="adPipe" aria-live="polite"></div>
-    <div class="ad-verdict" id="adVerdict"></div>
-
-    <div class="ad-grid">
-      <div>
-        <h3 class="ad-h3">Paper account <span class="text-3" style="font-weight:400;font-size:.75rem" id="adAcctDesk"></span></h3>
-        <div class="ad-acct" id="adAcct"><div class="ad-empty">No desk yet</div></div>
-        <h3 class="ad-h3">Kill rule <span class="text-3" style="font-weight:400;font-size:.75rem" id="adRule"></span></h3>
-        <div class="ad-rings" id="adRings"></div>
-        <div class="ad-tiles">
-          <div class="tile"><div class="label">Headlines saved</div><div class="v mono" id="adHead">0</div><div class="ctl-hint">with gold/BTC's 30-min move</div></div>
-          <div class="tile"><div class="label">Waiting 30 min</div><div class="v mono" id="adPend">0</div><div class="ctl-hint">state/ai_desk_headlines*.jsonl</div></div>
-        </div>
-      </div>
-      <div>
-        <h3 class="ad-h3">Decision feed <label class="ad-chk"><input type="checkbox" id="adOnlySetups" checked> setups only</label></h3>
-        <div class="ad-feed" id="adFeed"></div>
-      </div>
-    </div>
-    <p class="text-3" style="font-size:.75rem;margin-top:1rem">Backtest (reports/ai_desk.md): gold +0.05R per trade, walk-forward +0.02R (no proven edge). Bitcoin's new desk (reports/ai_desk_btc.md): 4h +0.21R over 83 trades in 2024–26, not enough to prove an edge. Mode is set in .env: AI_DESK_MODE=off | paper | demo.</p>
-  </section>
   </div>
-
-  <div class="page" data-page="activity" role="tabpanel">
-  <!-- Activity -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
-        Activity
-      </h2>
-    </div>
-    <div class="events" id="events"></div>
-  </section>
-  </div>
-
-  <div class="page" data-page="backtest" role="tabpanel">
-  <!-- Backtest -->
-  <section class="section glass">
-    <div class="section-head">
-      <h2 class="section-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>
-        Held-out backtest (real spread)
-      </h2>
-      <div class="controls">
-        <span class="text-3" style="font-size:.8125rem" id="btGen"></span>
-        <select class="input" id="btFilter" style="width:auto;min-width:11rem">
-          <option value="">All combinations</option>
-          <option value="M1">M1 only</option>
-          <option value="M5">M5 only</option>
-        </select>
-      </div>
-    </div>
-    <div class="tile hist">Settings picked on the older 70% of MT5 history, judged only on the newest 30%. A <b>candidate</b> needs 100+ test trades, average R above 0, t ≥ 2, and must stay positive with spreads 1.5× wider. Full report: reports/backtest.md</div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Strategy</th><th>Symbol</th><th>TF</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Avg R</th><th class="num">t</th><th class="num">1.5× spread</th><th class="num">No spread</th><th>Verdict</th></tr></thead><tbody id="bt"></tbody></table></div>
-    <p class="foot-note">Net is in R: profit divided by the amount risked. "No spread" is the edge before any cost; around 0 means there is nothing for a cheaper account to rescue.</p>
-  </section>
-  </div>
-
 </main>
 
-<footer class="footer">
-  <div class="footer-inner">
-    <span>Scalp<span class="gradient-text">Forge</span> · part of TradeForge · local MT5 scalping bot on 127.0.0.1</span>
-    <span class="mono" id="footSyms">–</span>
+<footer class="footer"><div class="foot">
+  <div class="foot-grid">
+    <div><a class="brand" href="#dashboard" aria-label="ScalpForge dashboard"><svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect x="2" y="2" width="40" height="40" rx="10" fill="url(#lg2)"/><g fill="#fff"><path d="M20 14h4v18h-4zM21 10h2v4h-2zM21 32h2v4h-2z"/><path opacity=".85" d="M12 20h4v10h-4zM13 17h2v3h-2zM13 30h2v3h-2z"/><path opacity=".7" d="M28 16h4v14h-4zM29 13h2v3h-2zM29 30h2v3h-2z"/></g><circle cx="35" cy="35" r="8.5" fill="#22d3ee" stroke="#0b0b0c" stroke-width="2.5"/><path d="M36.2 29.6 31.6 35.8h3.4l-1.2 4.6 4.6-6.2H35z" fill="#0b0b0c"/></svg>
+      <span class="brand-words"><span class="brand-name">Scalp<span class="gradient-text">Forge</span></span><span class="brand-sub">by TradeForge</span></span></a><p>A local scalping bot for MetaTrader 5 that tests strategies honestly, after costs. Part of the TradeForge family.</p></div>
+    <div><h4>Platform</h4><ul><li><a href="#dashboard">Dashboard</a></li><li><a href="#results">Results</a></li><li><a href="#ai">AI Desk</a></li><li><a href="#strategies">Strategies</a></li><li><a href="#settings">Settings</a></li></ul></div>
+    <div><h4>Status</h4><ul id="footStatus"></ul></div>
   </div>
-</footer>
-
-<script>
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const num = (x, d = 2) => (x === null || x === undefined || x === '') ? '–' : Number(x).toFixed(d);
-const signed = (x, d = 2) => (x > 0 ? '+' : '') + num(x, d);
-const cls = (x) => +x > 0 ? 'text-green' : +x < 0 ? 'text-red' : '';
-const fmtClock = (s) => s ? new Date(s).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'}) : '–';
-const sideBadge = (side) => side === 'BUY' ? '<span class="badge badge-green">▲ BUY</span>' : '<span class="badge badge-red">▼ SELL</span>';
-const ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
-let running = false, btRows = [], seenEvents = null;
-
-function toast(msg, kind = 'info') {
-  const icons = {success:'✓', error:'✕', info:'i', warning:'!'};
-  const el = document.createElement('div');
-  el.className = `toast toast-${kind}`;
-  el.innerHTML = `<span class="toast-icon">${icons[kind]}</span><span>${esc(msg)}</span>`;
-  $('toasts').appendChild(el);
-  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 260); }, kind === 'error' ? 6000 : 3500);
-}
-
-async function post(url) {
-  const r = await fetch(url, {method: 'POST', headers: {'X-ScalpForge': '1'}});
-  if (!r.ok) throw new Error(r.statusText);
-}
-
-$('killBtn').onclick = async () => {
-  if (!confirm('Turn the kill switch ON and close every ScalpForge position now?')) return;
-  try { await post('/api/kill'); toast('Kill switch ON: positions closed, no new orders', 'error'); } catch (e) { toast(e.message, 'error'); }
-  refresh();
-};
-$('resetBtn').onclick = async () => { try { await post('/api/reset-kill'); toast('Kill switch reset', 'success'); } catch (e) { toast(e.message, 'error'); } refresh(); };
-$('tgBtn').onclick = async () => {
-  const r = await fetch('/api/telegram/test', {method: 'POST', headers: {'X-ScalpForge': '1'}});
-  const b = await r.json().catch(() => ({}));
-  r.ok ? toast('Test alert sent to Telegram', 'success') : toast(b.error || 'Telegram test failed', 'error');
-};
-$('botBtn').onclick = async () => {
-  try { await post(running ? '/api/bot/stop' : '/api/bot/start'); toast(running ? 'Bot paused' : 'Bot started', 'info'); } catch (e) { toast(e.message, 'error'); }
-  refresh();
-};
-
-async function refresh() {
-  let s;
-  try { s = await (await fetch('/api/status')).json(); }
-  catch { $('liveDot').className = 'status-dot status-dot-red'; $('liveText').textContent = 'Offline'; $('meta').textContent = 'ScalpForge is not running.'; return; }
-  window.__lastStatus = s;
-  running = s.bot_running;
-  const ok = s.mt5 === 'connected', a = s.account, L = s.limits;
-
-  $('liveDot').className = 'status-dot ' + (!ok || s.kill_switch ? 'status-dot-red' : s.trading_enabled && running ? 'status-dot-green' : 'status-dot-yellow');
-  $('liveText').textContent = !ok ? 'MT5 not connected' : s.kill_switch ? 'Killed' : !running ? 'Paused' : s.trading_enabled ? 'Live · demo' : 'Watching';
-  $('botBtn').textContent = running ? 'Pause bot' : 'Start bot';
-  $('resetBtn').style.display = s.kill_switch ? '' : 'none';
-  const nReal = s.jobs.filter(j => !j.watch).length, nWatch = s.jobs.length - nReal;
-  $('meta').textContent = (nReal ? nReal + ' trading job' + (nReal > 1 ? 's' : '') : 'No trading jobs') + (nWatch ? ` · ${nWatch} watch-only` : '')
-    + ` · ${s.controls.risk_pct ? 'risk ' + s.controls.risk_pct + '% per trade' : 'lot ' + s.controls.lot} · max ${s.controls.max_open} open · ${s.controls.max_trades_day}/day · TP ${s.controls.tp_pips ? s.controls.tp_pips + ' pips' : 'strategy'} · daily stop ${L.max_daily_loss_pct}%`
-    + ` · ML filter ${s.ml_filter === "on" ? "on" : s.ml_filter === "experiment" ? "EXPERIMENT" : s.ml_filter === "refused" ? "refused (did not pass)" : "off"}`
-    + ` · Telegram ${s.telegram ? (s.telegram_error ? 'error' : 'on') : 'off'}`
-    + (a ? ` · ${a.server}` : '');
-  $('footSyms').textContent = L.allowed_symbols.join(' · ');
-
-  let al = '';
-  if (s.kill_switch) al += `<div class="risk-box danger">${ICON}<span><b>Kill switch is ON.</b> No orders will be sent. ${esc(s.kill_reason)}</span></div>`;
-  if (a && a.trade_mode !== 'DEMO') al += `<div class="risk-box danger">${ICON}<span><b>This is a ${esc(a.trade_mode)} account.</b> ScalpForge refuses every order on non-demo accounts.</span></div>`;
-  if (!ok) al += `<div class="risk-box danger">${ICON}<span>${esc(s.mt5)}</span></div>`;
-  if (s.ml_filter === 'experiment') al += `<div class="risk-box">${ICON}<span><b>ML filter experiment.</b> This model failed its held-out test (it still lost money after spread, and did not help BTC). It is running on demo on purpose to see how it behaves live.</span></div>`;
-  if (L.max_losing_trades_day && (s.losses_today || 0) >= L.max_losing_trades_day)
-    al += `<div class="risk-box">${ICON}<span><b>Losing-trade limit reached:</b> ${s.losses_today} losses today. No new trades until 00:00 UTC (02:00 your time); nothing was closed.</span></div>`;
-  if (s.telegram_error) al += `<div class="risk-box">${ICON}<span>Telegram: ${esc(s.telegram_error)}</span></div>`;
-  if (running && s.last_check && (Date.now() - new Date(s.last_check)) > 120000)
-    al += `<div class="risk-box danger">${ICON}<span><b>Bot loop not responding</b> since ${fmtClock(s.last_check)}. Check MT5 is open, then restart ScalpForge.</span></div>`;
-  if (s.last_error) al += `<div class="risk-box">${ICON}<span>${esc(s.last_error)}</span></div>`;
-  $('alerts').innerHTML = al;
-
-  if (a) {
-    $('acc').textContent = a.trade_mode;
-    $('acc').className = 'stat-value ' + (a.trade_mode === 'DEMO' ? 'text-blue' : 'text-red');
-    $('accSub').textContent = `${a.login} · ${a.server}` + (s.mt5_login && s.mt5_login.auto_login ? ' · auto-login' : '');
-    $('eq').textContent = num(a.equity);
-    $('eqSub').textContent = `balance ${num(a.balance)} ${a.currency}`;
-    const base = s.day_start_balance || a.balance, pl = a.equity - base;
-    $('pl').textContent = signed(pl);
-    $('pl').className = 'stat-value ' + cls(pl);
-    $('plSub').textContent = `${signed(base ? pl / base * 100 : 0)}%` + (L.max_losing_trades_day ? ` · ${s.losses_today ?? 0}/${L.max_losing_trades_day} losses` : '') + ` · stops at -${L.max_daily_loss_pct}%`;
-  }
-  $('trading').textContent = s.kill_switch ? 'KILLED' : !s.trading_enabled ? 'WATCH' : running ? 'LIVE' : 'PAUSED';
-  $('trading').className = 'stat-value ' + (s.kill_switch ? 'text-red' : s.trading_enabled && running ? 'text-green' : 'text-yellow');
-  $('tradingSub').textContent = s.trading_enabled ? 'orders go to the demo account' : 'TRADING_ENABLED=false · signals logged only';
-
-  const jobRow = j => `<tr><td class="mono">${esc(j.key)}</td>
-      <td class="text-2 wrap" style="font-size:.75rem">${j.strategy === 'ny_sweep' ? 'stop beyond the spike' : 'SL ' + j.params.sl_atr + '×ATR'} · RR ${j.params.rr} · ${j.params.spread_frac >= 1 ? 'no filter' : 'spr ≤ ' + Math.round(j.params.spread_frac * 100) + '% SL'} · ${esc(j.params.session)}</td>
-      <td class="num ${cls(j.test_avg_r)}">${j.test_avg_r == null ? '–' : signed(j.test_avg_r, 3)}</td>
-      <td>${j.watch ? '<span class="badge badge-blue">watch only</span>' : j.candidate ? '<span class="badge badge-green">passed</span>' : '<span class="badge badge-yellow">not proven</span>'}</td>
-      ${(() => { const L = (s.live_stats || {})[j.key];
-        return L && L.closed ? `<td class="num">${L.closed} · ${num(L.win_pct, 0)}% · <span class="${cls(L.avg_r)}">${signed(L.avg_r, 2)}R</span></td>`
-          : `<td class="num text-3">${L && L.orders ? L.orders + ' open' : 'no trades yet'}</td>`; })()}
-      <td class="num ${cls(-((s.live_stats || {})[j.key] || {}).avg_slip)}">${((s.live_stats || {})[j.key] || {}).avg_slip == null ? '–' : signed(-s.live_stats[j.key].avg_slip, 2)}</td></tr>`;
-  const real = s.jobs.filter(j => !j.watch), watch = s.jobs.filter(j => j.watch);
-  $('jobs').innerHTML = real.length ? real.map(jobRow).join('')
-    : '<tr><td colspan="6" class="empty">No strategies trading. Tick one on the Strategies page and save.</td></tr>';
-  $('watchJobs').innerHTML = watch.length ? watch.map(jobRow).join('')
-    : '<tr><td colspan="6" class="empty">No watch-only jobs.</td></tr>';
-  const paper = watch.reduce((n, j) => n + (((s.live_stats || {})[j.key] || {}).closed || 0), 0);
-  $('watchNote').textContent = `${watch.length} watch-only job${watch.length === 1 ? '' : 's'}, ${paper} paper trade${paper === 1 ? '' : 's'} closed so far. They never send orders. ` + (real.length ? '' : '');
-  $('watchCount').textContent = watch.length ? '(' + watch.length + ')' : '';
-  const pctR = x => x == null ? '–' : `<span class="${cls(x)}">${signed(x, 3)}</span>`;
-  const cr = Object.entries(s.live_stats || {}).filter(([k, v]) => v.closed && !k.startsWith('gold_evening')).sort((a, b) => b[1].closed - a[1].closed);
-  $('costRows').innerHTML = cr.length ? cr.map(([k, v]) => `<tr><td class="mono">${esc(k)}${s.jobs.some(j => j.key === k && !j.watch) ? ' <span class="badge badge-yellow">demo</span>' : ''}</td>
-      <td class="num">${v.closed}</td><td class="num">${num(v.win_pct, 0)}%</td><td class="num">${v.need_win_pct == null ? '–' : num(v.need_win_pct, 0) + '%'}</td>
-      <td class="num">${v.avg_win == null ? '–' : num(v.avg_win, 2)} / ${v.avg_loss == null ? '–' : num(v.avg_loss, 2)}</td>
-      <td class="num">${pctR(v.avg_r_gross)}${v.costed_trades && v.costed_trades < v.closed ? ` <span class="text-3">(${v.costed_trades})</span>` : ''}</td><td class="num">${pctR(v.avg_r)}</td>
-      <td class="num">${v.cost_pct_stop == null ? '–' : num(v.cost_pct_stop, 0) + '%'}</td><td>${v.verdict ? esc(v.verdict) : '<span class="text-3">too few trades</span>'}</td></tr>`).join('')
-    : '<tr><td colspan="9" class="empty">No closed trades yet</td></tr>';
-  const ai = s.ai;
-  if (ai) {
-    const n = ai.news || {}, so = Object.entries(n.sitting_out || {});
-    $('aiState').textContent = (ai.enabled && ai.key ? `AI on (${ai.model}). Pre-trade checks: ${ai.checks.take} take, ${ai.checks.skip} skip, ${ai.checks.failed} no answer.` : 'AI off (no AI_DESK_LLM_KEY in .env, or SCALPFORGE_AI=off). News sit-out and the journal numbers still work.')
-      + (so.length ? ' Sitting out now: ' + so.map(([k, v]) => `${k} (${v})`).join(', ') + '.' : '') + (n.error ? ` News: ${n.error}.` : '');
-    $('aiNews').innerHTML = (n.next || []).length ? n.next.map(e => `<tr><td>${new Date(e.time).toLocaleString([], {weekday: 'short', hour: '2-digit', minute: '2-digit'})}</td><td>${esc(e.event)}</td></tr>`).join('') : '<tr><td colspan="2" class="empty">No high-impact events coming up this week</td></tr>';
-    $('aiJournal').textContent = ai.journal ? ai.journal.text : 'No journal yet. One is written every day at 21:00 South Africa time, or press the button.';
-  }
-  const ge = s.gold_evening;
-  if (ge) {
-    $('geVerdict').textContent = `${ge.verdict}. Nights: ${ge.nights}` + (ge.nights ? `, ${num(ge.win_pct, 0)}% up, average ${signed(ge.avg_gross_pct, 3)}% before costs, ${signed(ge.avg_net_pct, 3)}% after` : '')
-      + (ge.skipped || ge.void ? ` · missed ${ge.skipped + ge.void} (ScalpForge not running)` : '') + (ge.open ? ` · holding since ${ge.open.entry}` : '') + (ge.error ? ` · problem: ${ge.error}` : '');
-    $('geRows').innerHTML = ge.recent.length ? ge.recent.map(n => `<tr><td>${esc(n.day)}</td><td class="num mono">${n.entry}</td><td class="num mono">${n.exit}</td><td class="num">${pctR(n.gross_pct)}%</td><td class="num">${pctR(n.net_pct)}%</td></tr>`).join('')
-      : '<tr><td colspan="5" class="empty">No nights yet</td></tr>';
-  }
-  const ev = Object.entries(s.last_eval || {}).filter(([k]) => real.some(j => j.key === k)).map(([k, v]) => `${k}: last candle ${v.candle}, ${v.result}`).join(' · ');
-  $('jobsNote').textContent = (s.last_check ? `Last check ${fmtClock(s.last_check)}. ${ev ? ev + '. ' : ''}` : 'Waiting for the first check… ') + (real.some(j => !j.candidate) ? 'Jobs marked "not proven" failed the held-out backtest; on demo they are a forward test, nothing more.' : 'Each job uses the settings the backtest picked for it.');
-
-  const caps = Object.entries(L.max_spread_points).map(([k, v]) => `${k} ${v}`).join(', ');
-  $('limits').innerHTML = [
-    ['Account type', '<span class="badge badge-blue">DEMO only</span>'],
-    ['Lot (hard cap)', `<span class="mono">${s.controls.lot}</span> <span class="text-3">(MAX_LOT ${s.hard_limits.max_lot})</span>`],
-    ['Open positions', `max <span class="mono">${s.controls.max_open}</span> of ${s.hard_limits.max_open}, one per symbol`],
-    ...(L.max_losing_trades_day ? [['Losing trades', `<span class="mono">${s.losses_today ?? '–'} of ${L.max_losing_trades_day}</span> today → no new trades`]] : []),
-    ['Daily loss stop', `<span class="mono">${L.max_daily_loss_pct}%</span> → kill switch + close all`],
-    ['Stop loss', 'required on every order'],
-    ['Spread filter', `≤ ${Math.round(L.max_spread_sl_frac * 100)}% of the stop` + (caps ? `<br><span class="text-3 mono" style="font-size:.7rem">${esc(caps)} pts</span>` : '')],
-    ['Symbols', `<span class="mono">${esc(L.allowed_symbols.join(', '))}</span>`],
-  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
-
-  const pend = s.pending || [];
-  $('pendBox').style.display = pend.length ? '' : 'none';
-  $('pend').innerHTML = pend.map(o => `<tr><td>${o.expires ? fmtClock(o.expires) : '–'}</td><td class="mono">${o.ticket}</td><td class="mono">${esc(o.symbol)}</td>
-      <td>${sideBadge(o.action)} ${esc(o.kind)}</td><td class="num">${o.lots}</td><td class="num">${o.entry}</td>
-      <td class="num text-red">${o.sl ?? '–'}</td><td class="num text-green">${o.tp ?? '–'}</td></tr>`).join('');
-  $('pos').innerHTML = s.positions.length ? s.positions.map(p => `<tr class="content-fade-in"><td>${fmtClock(p.opened)}</td><td class="mono">${p.ticket}</td><td class="mono">${esc(p.symbol)}</td>
-      <td>${sideBadge(p.action)}</td><td class="num">${p.lots}</td><td class="num">${p.entry}</td>
-      <td class="num text-red">${p.sl ?? '–'}</td><td class="num text-green">${p.tp ?? '–'}</td>
-      <td class="num ${cls(p.profit)}">${signed(p.profit)}</td></tr>`).join('')
-    : '<tr><td colspan="9" class="empty">No open ScalpForge positions.</td></tr>';
-
-  const tot = s.deals.reduce((t, d) => t + d.profit, 0);
-  $('closedSum').innerHTML = s.deals.length ? `${s.deals.length} trade${s.deals.length > 1 ? 's' : ''} · <span class="${cls(tot)}">${signed(tot)}</span>` : '';
-  $('deals').innerHTML = s.deals.length ? s.deals.map(d => `<tr><td>${fmtClock(d.time)}</td><td class="mono">${esc(d.symbol)}</td><td class="num">${d.lots}</td>
-      <td class="num ${cls(d.profit)}">${signed(d.profit)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing closed today.</td></tr>';
-
-  $('events').innerHTML = s.events.length ? s.events.map(e => `<div class="ev"><span class="t">${fmtClock(e.time)}</span><span class="k k-${esc(e.kind)}">${esc(e.kind)}</span><span>${esc(e.msg)}</span></div>`).join('')
-    : '<div class="tile hist">Nothing yet. The bot checks for a newly closed candle every few seconds.</div>';
-
-  // toast new orders, exits and kills
-  const ids = s.events.map(e => e.time + e.msg);
-  if (seenEvents) s.events.filter(e => !seenEvents.has(e.time + e.msg) && ['order', 'exit', 'kill', 'refused'].includes(e.kind))
-    .forEach(e => toast(e.msg, e.kind === 'order' ? 'success' : e.kind === 'exit' ? 'info' : e.kind === 'kill' ? 'error' : 'warning'));
-  seenEvents = new Set(ids);
-}
-
-function renderBacktest() {
-  const f = $('btFilter').value;
-  const rows = btRows.filter(r => !f || r.tf === f).sort((a, b) => b.test_avg_r - a.test_avg_r);
-  $('bt').innerHTML = rows.length ? rows.map(r => {
-    const v = r.candidate === 'True' ? '<span class="badge badge-green">candidate</span>'
-      : +r.test_trades < 100 ? '<span class="badge badge-blue">too few trades</span>' : '<span class="badge badge-red">no edge</span>';
-    return `<tr><td>${esc(r.strategy)}</td><td class="mono">${esc(r.symbol)}</td><td>${esc(r.tf)}</td><td class="num">${r.test_trades}</td>
-      <td class="num">${num(r.test_win_pct, 1)}</td><td class="num ${cls(r.test_avg_r)}">${signed(+r.test_avg_r, 3)}</td><td class="num">${num(r.test_t)}</td>
-      <td class="num ${cls(r.stress_avg_r)}">${signed(+r.stress_avg_r, 3)}</td><td class="num ${cls(r.gross_avg_r)}">${signed(+r.gross_avg_r, 3)}</td><td>${v}</td></tr>`;
-  }).join('') : '<tr><td colspan="10" class="empty">No report yet. Run: python -m scalpforge.research</td></tr>';
-}
-
-async function loadBacktest() {
-  $('bt').innerHTML = '<tr><td colspan="10"><div class="skeleton" style="height:120px"></div></td></tr>';
-  try {
-    const d = await (await fetch('/api/backtest')).json();
-    btRows = d.rows;
-    if (d.generated) $('btGen').textContent = 'Generated ' + new Date(d.generated * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
-  } catch { btRows = []; }
-  renderBacktest();
-}
-$('btFilter').onchange = renderBacktest;
-
-// ---- trade settings form
-const CTL = {cTp: 'tp_pips', cLot: 'lot', cRisk: 'risk_pct', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day', cEAtr: 'entry_atr', cEExp: 'entry_expiry'};
-const ENTRY_HINT = {market: 'buys and sells at the current price', limit: 'buy limit below the price, sell limit above it', stop: 'buy stop above the price, sell stop below it. The gold touch strategy leaves its stop order at the 20-candle high/low'};
-let ctlSaved = null, ctlDirty = false;
-function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; $('cSpread').checked = !!c.ignore_spread; $('cEntry').value = c.entry_type || 'market'; $('cMode').value = c.filter_mode || 'strict'; ctlDirty = false; ctlWarn(); }
-['cSpread', 'cEntry', 'cMode'].forEach(id => $(id).addEventListener('change', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); }));
-function ctlWarn() {
-  $('hEntry').textContent = ENTRY_HINT[$('cEntry').value]; document.querySelectorAll('.pend-only').forEach(e => e.style.display = $('cEntry').value === 'market' ? 'none' : '');
-  $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; $('spreadWarn').style.display = $('cSpread').checked ? 'flex' : 'none'; }
-function ctlHints(s) {
-  const h = s.hard_limits, pips = Object.entries(s.pip_sizes || {}).filter(([, v]) => v).map(([k, v]) => `1 pip on ${k} = ${v}`).join(' · ');
-  $('hTp').textContent = '0 = strategy exit' + (pips ? ' · ' + pips : '');
-  $('hLot').textContent = `0.01 up to the lot cap`;
-  $('hCap').textContent = `hard limit ${h.max_lot} (MAX_LOT in .env)`;
-  $('hOpen').textContent = `hard limit ${h.max_open} (MAX_POSITIONS)`;
-  $('cCap').max = h.max_lot; $('cLot').max = h.max_lot; $('cOpen').max = h.max_open; $('cDay').max = h.max_trades_day;
-}
-Object.keys(CTL).forEach(id => $(id).addEventListener('input', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); }));
-$('ctlReset').onclick = () => { if (ctlSaved) fillControls(ctlSaved); $('ctlState').textContent = 'Changes undone'; };
-$('ctlSave').onclick = async () => {
-  const body = {}; for (const [id, k] of Object.entries(CTL)) body[k] = $(id).value === '' ? null : Number($(id).value);
-  body.ignore_spread = $('cSpread').checked; body.entry_type = $('cEntry').value; body.filter_mode = $('cMode').value;
-  const btn = $('ctlSave'); btn.disabled = true;
-  try {
-    const r = await fetch('/api/controls', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    const b = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(b.error || r.statusText);
-    ctlSaved = b.controls; fillControls(ctlSaved);
-    $('ctlState').textContent = 'Saved · applies from the next signal';
-    toast('Trade settings saved', 'success'); refresh();
-  } catch (e) { toast(e.message, 'error'); $('ctlState').textContent = 'Not saved: ' + e.message; }
-  finally { btn.disabled = false; }
-};
-const _refresh = refresh;
-refresh = async function () {
-  await _refresh();
-  try {
-    const s = window.__lastStatus;
-    if (s && s.controls) { ctlHints(s); if (!ctlDirty) { ctlSaved = s.controls; fillControls(s.controls); } }
-  } catch {}
-};
-
-// ---- strategies panel
-let stData = null, stDirty = false;
-const VERDICT = {'passed': 'badge-green', 'positive, not proven': 'badge-yellow', 'break-even': 'badge-blue', 'too few trades': 'badge-blue', 'no data': 'badge-blue', 'losing': 'badge-red'};
-function stChecked() { return [...document.querySelectorAll('#stGrid input[type=checkbox]:checked')].map(x => x.value); }
-function renderStrategies() {
-  const d = stData;
-  if (!d) return;
-  const on = new Set(d.enabled);
-  $('stGrid').innerHTML = d.catalog.map(st => {
-    const b = st.best;
-    const best = b ? `Best fit: <b class="mono">${esc(b.symbol)} ${esc(b.tf)}</b> · <span class="${cls(b.avg_r)}">${signed(b.avg_r, 3)}R</span> per trade · ${num(b.win_pct, 1)}% wins`
-                   : 'No backtest with 30+ trades yet';
-    const rows = st.combos.map(c => `<tr class="${on.has(c.key) ? 'on' : ''}">
-        <td><input type="checkbox" value="${esc(c.key)}" ${on.has(c.key) ? 'checked' : ''} ${c.allowed || on.has(c.key) ? '' : 'disabled'} title="${c.allowed ? 'Trade ' + esc(c.symbol + ' ' + c.tf) : esc(c.symbol) + ' is not in ALLOWED_SYMBOLS'}"></td>
-        <td class="mono">${esc(c.symbol)}</td><td>${esc(c.tf)}</td>
-        <td class="num">${c.trades ?? '–'}</td><td class="num">${num(c.win_pct, 1)}</td>
-        <td class="num ${cls(c.avg_r)}">${c.avg_r === null ? '–' : signed(c.avg_r, 3)}</td>
-        <td><span class="badge ${VERDICT[c.verdict] || 'badge-blue'}">${esc(c.verdict)}</span></td></tr>`).join('');
-    return `<div class="tile st-card">
-      <div class="st-head"><div class="st-name">${esc(st.title)}<span class="mono">${esc(st.name)}</span></div>
-        ${st.passed ? '<span class="badge badge-green">has a candidate</span>' : '<span class="badge badge-red">not proven</span>'}</div>
-      <div class="st-about">${esc(st.about)}</div>
-      <div class="st-best">${best}</div>
-      <div class="table-wrap"><table class="table"><thead><tr><th></th><th>Symbol</th><th>TF</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Avg R</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
-    </div>`;
-  }).join('');
-  document.querySelectorAll('#stGrid input[type=checkbox]').forEach(x => x.addEventListener('change', () => {
-    stDirty = true; x.closest('tr').classList.toggle('on', x.checked);
-    $('stState').textContent = `Unsaved: ${stChecked().length} selected`;
-  }));
-  $('stState').textContent = `${d.enabled.length} running`;
-  $('stNote').textContent = d.source === '.env'
-    ? 'Started from STRATEGIES in .env. Once you save here, the dashboard list is used and .env STRATEGIES is ignored.'
-    : 'Saved on the dashboard (state/strategies.json). Changes apply on the next candle; open trades keep their stop, target and time exit.';
-}
-async function loadStrategies() {
-  try { stData = await (await fetch('/api/strategies')).json(); stDirty = false; renderStrategies(); }
-  catch { $('stGrid').innerHTML = '<div class="empty">Could not load strategies</div>'; }
-}
-$('stReset').onclick = () => { renderStrategies(); stDirty = false; $('stState').textContent = 'Changes undone'; };
-$('stSave').onclick = async () => {
-  const keys = stChecked(), btn = $('stSave');
-  if (keys.some(k => !stData.catalog.some(st => st.combos.some(c => c.key === k && c.candidate)))
-      && !confirm('Some ticked strategies did NOT pass the held-out backtest. On demo they are a forward test only. Save anyway?')) return;
-  btn.disabled = true;
-  try {
-    const r = await fetch('/api/strategies', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify({strategies: keys})});
-    const b = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(b.error || r.statusText);
-    toast(`Strategies saved: ${b.strategies.length} running`, 'success');
-    await loadStrategies(); refresh();
-  } catch (e) { toast(e.message, 'error'); $('stState').textContent = 'Not saved: ' + e.message; }
-  finally { btn.disabled = false; }
-};
-
-$('aiJournalBtn').onclick = async () => {
-  const btn = $('aiJournalBtn'); btn.disabled = true;
-  try { await post('/api/journal'); toast('Journal written', 'success'); } catch (e) { toast(e.message, 'error'); }
-  finally { btn.disabled = false; refresh(); }
-};
-
-// ---- AI Desk: animated agent pipeline, kill-rule rings, live decision feed
-const AD_AGENTS = [
-  {id: 'scan', name: 'SCAN', role: 'Charts', g: '◎'}, {id: 'crawler', name: 'CRAWLER', role: 'News', g: '☰'},
-  {id: 'social', name: 'SOCIAL', role: 'Mood', g: '◐'}, {id: 'vet', name: 'VET', role: 'Trend', g: '✓'},
-  {id: 'size', name: 'SIZE', role: 'Math', g: '⚖'}, {id: 'risk', name: 'RISK', role: 'Rules', g: '⛨'},
-  {id: 'chief', name: 'CHIEF', role: 'Lead', g: '★'}, {id: 'fills', name: 'FILLS', role: 'Orders', g: '⇄'}];
-// Bitcoin's own desk (strategies/btc_desk.py) has FLOW and CROWD where the gold desk has CRAWLER and SOCIAL
-const AD_BTC = AD_AGENTS.map(a => ({crawler: {id: 'flow', name: 'FLOW', role: 'Volume', g: '≋'}, social: {id: 'crowd', name: 'CROWD', role: 'Funding', g: '◐'}}[a.id] || a));
-const adAgents = (desk) => String(desk || '').startsWith('btc') ? AD_BTC : AD_AGENTS;
-const AD = {sel: null, animated: {}, seen: null, head: 0, on: false};
-const adCls = (v) => ({APPROVE: 'v-approve', VETO: 'v-veto', ABSTAIN: 'v-abstain'}[v] || 'v-idle');
-const adShort = (t, n = 90) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const adLabel = (k, x) => { const desk = x ? x.desk : k.split(' ').slice(1).join(' '); return `${x ? x.symbol : k.split(' ')[0]} · ${desk.startsWith('ema') ? 'EMA bounce ' : desk.startsWith('btc swing') ? 'Swing 4h ' : desk.startsWith('btc day') ? 'Day 1h ' : ''}${desk.endsWith('core') ? 'Core' : 'Full'}`; };
-
-function adNodes(last) {
-  const votes = {}; (last ? last.votes : []).forEach(v => votes[v.agent] = v);
-  return adAgents((AD.sel || '').split(' ').slice(1).join(' ')).map((a, i) => {
-    let v = votes[a.id], verdict = v ? v.verdict : null, why = v ? v.reason : (last ? 'not reached: no setup on this candle' : 'waiting for the first vote');
-    if (a.id === 'chief' && last) { verdict = last.chief; why = last.reason; }
-    if (a.id === 'fills') { verdict = last && last.filled ? 'APPROVE' : null; why = last && last.filled ? `${AD.mode === 'demo' ? 'order sent' : 'paper trade opened'} (${last.direction || ''})` : 'no trade on this candle'; }
-    if (v && /switched off/.test(v.reason)) verdict = null;
-    const chip = verdict ? (a.id === 'fills' ? (AD.mode === 'demo' ? 'SENT' : 'PAPER') : verdict) : 'IDLE';
-    const radar = a.id === 'scan' && AD.on && (!last || !last.direction) ? ' ad-radar' : '';
-    return `<div class="ad-node ${adCls(verdict)}" style="--i:${i}" title="${esc(a.name)}: ${esc(why)}">
-      <div class="ad-ava${radar}"><span>${a.g}</span></div><div class="ad-name">${a.name}</div><div class="ad-role">${a.role}</div>
-      <span class="ad-chip">${esc(chip)}</span><div class="ad-why">${esc(adShort(why, 80))}</div><i class="ad-dot"></i></div>`;
-  }).join('');
-}
-
-function adMoney(v, cur) { const n = Number(v || 0); return (n < 0 ? '−' : '') + esc(cur || 'R') + Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
-function adAcct(k, x) {
-  const a = x && x.paper_account;
-  if (!a) return '<div class="ad-empty">No paper account data</div>';
-  const pts = a.curve || [], W = 600, H = 110, P = 6;
-  const vals = pts.map(p => p.balance), lo = Math.min(a.start, ...vals), hi = Math.max(a.start, ...vals), rng = (hi - lo) || 1;
-  const X = i => pts.length > 1 ? (i / (pts.length - 1)) * W : W, Y = v => P + (H - 2 * P) * (1 - (v - lo) / rng);
-  const line = pts.length > 1 ? pts.map((p, i) => `${X(i).toFixed(1)},${Y(p.balance).toFixed(1)}`).join(' ') : `0,${Y(a.start).toFixed(1)} ${W},${Y(a.start).toFixed(1)}`;
-  const dir = a.pnl > 0 ? 'up' : a.pnl < 0 ? 'dn' : 'flat', by = Y(a.start).toFixed(1);
-  const chart = `<svg class="ad-eq ${dir}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Equity curve">
-    <polygon class="ar" points="0,${by} ${line} ${W},${by}"/><line class="base" x1="0" x2="${W}" y1="${by}" y2="${by}"/><polyline class="ln" points="${line}"/></svg>`;
-  const pc = a.pnl > 0 ? 'text-green' : a.pnl < 0 ? 'text-red' : 'text-2';
-  return `<div class="ad-acct-top"><div class="ad-acct-bal">${adMoney(a.balance, a.currency)}</div>
-      <div class="${pc} mono">${a.pnl >= 0 ? '+' : ''}${adMoney(a.pnl, a.currency)} (${signed(a.return_pct, 2)}%)</div></div>
-    <div class="ad-acct-st"><span>Start <b>${adMoney(a.start, a.currency)}</b></span><span>Risk <b>${esc(a.risk_percent)}%</b>/trade</span>
-      <span>Closed <b>${esc(a.trades)}</b></span><span>Max drawdown <b>${esc(a.max_dd_pct)}%</b></span></div>
-    ${chart}${a.trades ? '' : '<div class="text-3" style="font-size:.72rem;margin-top:.3rem">No closed paper trades yet: the curve starts with the first one.</div>'}`;
-}
-
-function adRing(k, x) {
-  const r = x.kill_rule, p = Math.min(1, (r.trading_days || 0) / (r.days_needed || 60)), C = 213.6;
-  return `<div class="ad-ring ${esc(r.status)}" title="${esc(r.text)}">
-    <div class="wrap"><svg viewBox="0 0 84 84" width="84" height="84"><circle class="bg" cx="42" cy="42" r="34"/>
-      <circle class="fg" cx="42" cy="42" r="34" style="--off:${(C * (1 - p)).toFixed(1)}"/></svg>
-      <div class="mid"><div><b>${esc(r.trading_days)}</b>/${esc(r.days_needed)}<br><span class="text-3" style="font-size:.6rem">${esc(r.unit || 'days')}</span></div></div></div>
-    <div class="t">${esc(adLabel(k, x))}</div>
-    ${x.paper_account ? `<div class="bal ${x.paper_account.pnl > 0 ? 'text-green' : x.paper_account.pnl < 0 ? 'text-red' : 'text-2'}">${adMoney(x.paper_account.balance, x.paper_account.currency)}</div>` : ''}
-    <div class="s">${esc(r.trades)} trades · ${r.avg_r == null ? '–' : signed(r.avg_r, 3) + 'R'} · t ${r.t == null ? '–' : esc(r.t)}</div>
-    <span class="badge ${{collecting: 'badge-blue', pass: 'badge-green', kill: 'badge-red'}[r.status] || 'badge-blue'}" style="margin-top:.35rem">${esc(r.status)}</span></div>`;
-}
-
-function adFeed(feed, force) {
-  const only = $('adOnlySetups').checked;
-  const items = (feed || []).filter(f => !only || f.direction);
-  const fsig = only + '|' + items.map(f => f.time + f.symbol + f.desk).join(',') + AD.on;
-  if (!force && AD.feedSig === fsig) return;
-  AD.feedSig = fsig;
-  const first = AD.seen === null; AD.seen = AD.seen || new Set();
-  if (!items.length) { $('adFeed').innerHTML = `<div class="ad-empty">${AD.on ? 'No setups yet. SCAN looks near the Asian high/low between 09:00 and 17:00 your time.' : 'AI Desk is off.'}</div>`; return; }
-  $('adFeed').innerHTML = items.map(f => {
-    const key = `${f.time}|${f.symbol}|${f.desk}`, isNew = !first && !AD.seen.has(key); AD.seen.add(key);
-    const dots = adAgents(f.desk).slice(0, 6).map(a => { const v = (f.votes || []).find(x => x.agent === a.id); return `<i class="${v ? esc(v.verdict) : ''}" title="${a.name}: ${esc(v ? v.verdict + ' · ' + v.reason : 'not reached')}"></i>`; }).join('');
-    const chief = f.chief || 'ABSTAIN';
-    return `<div class="ad-item${isNew ? ' new' : ''}${f.direction ? '' : ' dim'}">
-      <div class="mono text-3" style="font-size:.7rem">${fmtClock(f.time)}</div>
-      <div><b>${esc(f.symbol)}</b> <span class="text-3">${esc(f.desk)}</span> ${f.direction ? sideBadge(f.direction) : ''}
-        <div class="ad-dots">${dots}</div><div class="text-3" style="font-size:.7rem;margin-top:.2rem">${esc(adShort(f.reason, 110))}</div></div>
-      <div><span class="badge ${{APPROVE: 'badge-green', VETO: 'badge-red'}[chief] || 'badge-blue'}">${f.filled ? (f.paper ? 'PAPER' : 'SENT') : esc(chief)}</span></div></div>`;
-  }).join('');
-}
-
-function adCount(el, to) {
-  const from = Number(el.dataset.v || 0); el.dataset.v = to;
-  if (from === to) { el.textContent = to; return; }
-  const t0 = performance.now(), dur = 700;
-  const step = (t) => { const p = Math.min(1, (t - t0) / dur); el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); };
-  requestAnimationFrame(step);
-}
-
-function renderDesk(s) {
-  const d = s.ai_desk; if (!d) return;
-  AD.on = d.mode !== 'off'; AD.mode = d.mode;
-  $('adLive').className = 'ad-live' + (AD.on && s.bot_running ? ' on' : '');
-  $('adMode').innerHTML = `<span class="badge ${AD.on ? (d.mode === 'demo' ? 'badge-yellow' : 'badge-green') : 'badge-blue'}">${esc(d.mode)}</span>`;
-  $('adClockBox').style.display = AD.on ? '' : 'none';
-  const keys = Object.keys(d.desks || {});
-  if (!keys.includes(AD.sel)) AD.sel = keys[0] || null;
-  const seg = keys.map(k => `<button role="tab" data-k="${esc(k)}" aria-selected="${k === AD.sel}">${esc(adLabel(k, d.desks[k]))}</button>`).join('');
-  if (AD.seg !== seg) { AD.seg = seg; $('adSeg').innerHTML = seg; }
-  const last = AD.sel ? (d.last || {})[AD.sel] : null;
-  $('adRule').textContent = (AD.sel && d.desks[AD.sel].kill_rule.unit && d.desks[AD.sel].kill_rule.rule) || d.rule;
-  const pipe = $('adPipe'), sig = `${AD.sel}|${last ? last.candle : ''}|${last ? last.chief : ''}`;
-  if (AD.pipeSig !== sig + d.mode) {                    // rebuild only on a new vote, so the pulses don't restart
-    AD.pipeSig = sig + d.mode;
-    pipe.classList.remove('sweep'); pipe.innerHTML = adNodes(last);
-    if (last && AD.animated[AD.sel] !== sig) {         // a new candle was voted on: play the sweep once
-      AD.animated[AD.sel] = sig; void pipe.offsetWidth; pipe.classList.add('sweep');
-    }
-  }
-  const v = $('adVerdict');
-  if (!AD.on) { v.className = 'ad-verdict'; v.innerHTML = 'AI Desk is <b>off</b>. Set AI_DESK_MODE=paper in .env and restart ScalpForge.'; }
-  else if (!last) { v.className = 'ad-verdict'; v.innerHTML = '<span class="animate-spin" style="display:inline-block">◌</span> Waiting for the next closed M5 candle…'; }
-  else {
-    v.className = 'ad-verdict ' + (last.chief === 'APPROVE' ? 'go' : last.chief === 'VETO' ? 'no' : '');
-    v.innerHTML = `<b>CHIEF</b> <span class="badge ${{APPROVE: 'badge-green', VETO: 'badge-red'}[last.chief] || 'badge-blue'}">${esc(last.chief)}</span>
-      ${last.direction ? sideBadge(last.direction) : ''} <span class="text-2">${esc(last.reason)}</span><span class="text-3 mono" style="margin-left:auto;font-size:.75rem">candle ${esc(last.candle)} UTC</span>`;
-  }
-  const acct = AD.sel ? adAcct(AD.sel, d.desks[AD.sel]) : '<div class="ad-empty">No desk yet</div>';
-  if (AD.acct !== acct) { AD.acct = acct; $('adAcct').innerHTML = acct; $('adAcctDesk').textContent = AD.sel ? adLabel(AD.sel, d.desks[AD.sel]) + ' · virtual, no real money' : ''; }
-  const rings = keys.map(k => adRing(k, d.desks[k])).join('') || '<div class="ad-empty">No desks</div>';
-  if (AD.rings !== rings) {
-    AD.rings = rings; $('adRings').innerHTML = rings;     // the ring fills itself with a CSS animation
-  }
-  adCount($('adHead'), d.headlines_logged || 0); adCount($('adPend'), d.headlines_pending || 0);
-  adFeed(d.feed);
-}
-$('adSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (!b) return; AD.sel = b.dataset.k; const s = window.__lastStatus; if (s) renderDesk(s); });
-$('adOnlySetups').addEventListener('change', () => { const s = window.__lastStatus; if (s && s.ai_desk) adFeed(s.ai_desk.feed, true); });
-setInterval(() => {                                     // countdown to the next M5 close (+ a few seconds for the bot's poll)
-  if (!AD.on) return;
-  const now = Date.now(), period = 300000, left = period - (now % period);
-  $('adClock').textContent = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`;
-  $('adClockArc').style.strokeDashoffset = (94.25 * left / period).toFixed(2);
-}, 1000);
-const _refresh3 = refresh;
-refresh = async function () {
-  await _refresh3();
-  try { const s = window.__lastStatus; if (s) renderDesk(s); } catch {}
-};
-
-// ---- pages (tabs); the page is kept in the address (#strategies) so refresh and back work
-const PAGES = [...document.querySelectorAll('.tab')].map(b => b.dataset.page);
-function showPage(name) {
-  if (!PAGES.includes(name)) name = 'overview';
-  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', b.dataset.page === name));
-  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.dataset.page === name));
-}
-document.querySelectorAll('.tab').forEach(b => b.onclick = () => { history.replaceState(null, '', '#' + b.dataset.page); showPage(b.dataset.page); });
-window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));
-showPage(location.hash.slice(1));
-
-refresh(); loadBacktest(); loadStrategies();
-// ---- Motion layer: sliding tab indicator, rows that slide in when new, numbers that pulse when they change,
-// button ripples. All visual only; nothing here changes data. "Reduce motion" (Windows setting) switches it off.
-(() => {
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const tabs = document.querySelector('.tabs');
-  if (tabs) {
-    const ind = document.createElement('span'); ind.className = 'tab-ind'; tabs.prepend(ind); tabs.classList.add('has-ind');
-    const place = () => { const b = tabs.querySelector('.tab[aria-selected=true]'); if (!b) return;
-      ind.style.left = b.offsetLeft + 'px'; ind.style.top = b.offsetTop + 'px'; ind.style.height = b.offsetHeight + 'px'; ind.style.bottom = 'auto'; ind.style.width = b.offsetWidth + 'px'; };
-    new MutationObserver(place).observe(tabs, {attributes: true, subtree: true, attributeFilter: ['aria-selected']});
-    addEventListener('resize', place);
-    setTimeout(() => { ind.style.transition = 'none'; place(); void ind.offsetWidth; ind.style.transition = ''; }, 50);
-  }
-  if (still) return;
-  // table rows and activity lines: animate only rows that weren't there before (first fill: a short stagger)
-  const seen = new WeakMap();
-  const sig = (el) => el.classList.contains('ev') ? el.textContent
-    : [...el.children].slice(0, 2).map(c => c.textContent.trim()).join('|');
-  const rows = (box) => {
-    const items = [...box.children].filter(r => r.tagName === 'TR' || r.classList.contains('ev'));
-    if (!items.length || items[0].querySelector('.empty')) return;
-    const prev = seen.get(box), now = new Set(items.map(sig));
-    items.forEach((r, i) => {
-      if (!prev) { if (i < 12) { r.classList.add('mx-row'); r.style.animationDelay = (i * 35) + 'ms'; } }
-      else if (!prev.has(sig(r))) r.classList.add('mx-row', 'mx-new');
-    });
-    seen.set(box, now);
-  };
-  const watchRows = (box) => { rows(box); new MutationObserver(() => rows(box)).observe(box, {childList: true}); };
-  document.querySelectorAll('tbody, .events').forEach(watchRows);
-  // numbers: pulse on change, green if it went up, red if down
-  const num = (t) => { const m = String(t).replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : null; };
-  document.querySelectorAll('.stat-value, .tile .v').forEach(el => {
-    let last = el.textContent;
-    new MutationObserver(() => {
-      const t = el.textContent; if (el.dataset.rolling) { last = t; return; } if (t === last) return;
-      const a = num(last), b = num(t); last = t;
-      if (a === null && b === null) return;
-      el.classList.remove('mx-bump', 'mx-up', 'mx-down'); void el.offsetWidth;
-      el.classList.add(a === null || b === null || a === b ? 'mx-bump' : b > a ? 'mx-up' : 'mx-down');
-    }).observe(el, {childList: true, characterData: true, subtree: true});
-  });
-  // button ripple
-  document.addEventListener('pointerdown', (e) => {
-    const b = e.target.closest('.btn, .tab'); if (!b || b.disabled || document.documentElement.dataset.motion === 'off') return;
-    const r = b.getBoundingClientRect(), s = Math.max(r.width, r.height), sp = document.createElement('span');
-    sp.className = 'mx-ripple'; sp.style.width = sp.style.height = s + 'px';
-    sp.style.left = (e.clientX - r.left - s / 2) + 'px'; sp.style.top = (e.clientY - r.top - s / 2) + 'px';
-    if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
-    b.style.overflow = 'hidden'; b.appendChild(sp); setTimeout(() => sp.remove(), 650);
-  });
-})();
-// ---- Motion layer v2 (performance pass): Full / Lite / Off switch (remembered), background, sparklines,
-// counters, ticker, tilt. Pauses everything while the tab is hidden and animations that are off-screen.
-(() => {
-  const root = document.documentElement;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const saved = localStorage.getItem('sfMotion');
-  const setMotion = (m) => { root.dataset.motion = m; localStorage.setItem('sfMotion', m);
-    document.querySelectorAll('.mx-switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); };
-  root.dataset.motion = ['full', 'lite', 'off'].includes(saved) ? saved : (reduce ? 'off' : 'full');
-  const motion = () => root.dataset.motion;
-  // header switch
-  const nav = document.querySelector('.nav-right');
-  if (nav) {
-    nav.insertAdjacentHTML('afterbegin', '<div class="mx-switch" role="group" aria-label="Animations"><span>Motion</span>'
-      + ['full', 'lite', 'off'].map(m => `<button type="button" data-m="${m}" aria-pressed="${m === motion()}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('') + '</div>');
-    nav.querySelector('.mx-switch').addEventListener('click', (e) => { const b = e.target.closest('button[data-m]'); if (b) setMotion(b.dataset.m); });
-  }
-  // pause while hidden; pause off-screen sections
-  document.addEventListener('visibilitychange', () => root.classList.toggle('mx-paused', document.hidden));
-  const io = new IntersectionObserver((es) => es.forEach(e => e.target.classList.toggle('mx-offscreen', !e.isIntersecting)), {rootMargin: '100px'});
-  const observe = () => document.querySelectorAll('.section.glass, .bento, .mx-ticker').forEach(el => { if (!el.dataset.io) { el.dataset.io = 1; io.observe(el); } });
-  // background layers
-  const bg = document.createElement('div'); bg.id = 'mxBg'; bg.innerHTML = '<i></i><i></i><i></i><u><b></b></u><s></s>';
-  document.body.prepend(bg);
-  const live = document.querySelector('.live');
-  if (live) live.insertAdjacentHTML('afterbegin', '<svg class="mx-ecg" viewBox="0 0 90 22"><path d="M0 11 H28 L32 4 L36 18 L40 2 L44 20 L48 11 H90"/></svg>');
-  // rotating ring on the stat cards
-  document.querySelectorAll('.bento').forEach(b => b.insertAdjacentHTML('afterbegin', '<span class="mx-ring"><i></i></span>'));
-  // ticker
-  const tabs = document.querySelector('.tabs');
-  const tk = document.createElement('div'); tk.className = 'mx-ticker'; tk.innerHTML = '<div class="tr"></div>';
-  if (tabs) tabs.before(tk);
-  observe();
-  const kcol = {order: 'var(--green)', exit: 'var(--green)', error: 'var(--red)', kill: 'var(--red)', refused: 'var(--red)',
-                paper: 'var(--yellow)', paper_exit: 'var(--yellow)', watch: 'var(--yellow)', warn: 'var(--yellow)', ai_desk: 'var(--purple)'};
-  let tkSig = '', tkAt = 0;
-  const ticker = (s) => {
-    if (Date.now() - tkAt < 15000 && tkSig) return;   // rebuild at most every 15 s (it restarts the scroll)
-    const ev = (s.events || []).slice(0, 14);
-    const items = ev.map(e => `<span><b style="color:${kcol[e.kind] || 'var(--blue)'}">${esc(String(e.kind).toUpperCase())}</b>${esc(String(e.msg).slice(0, 90))}</span>`);
-    if (s.account) items.unshift(`<span><b style="color:var(--blue)">EQUITY</b>${esc(s.account.equity)} ${esc(s.account.currency)}</span>`);
-    items.unshift(`<span><b style="color:var(--purple)">JOBS</b>${s.jobs.length} running · ${s.jobs.filter(j => j.watch).length} watch-only</span>`);
-    const sig = items.join(''); if (sig === tkSig) return;
-    tkSig = sig; tkAt = Date.now(); tk.firstChild.innerHTML = sig + sig;
-  };
-  // sparklines
-  const hist = {}, W = 300, H = 60;
-  document.querySelectorAll('.bento').forEach(b => { const v = b.querySelector('.stat-value'); if (!v) return;
-    b.insertAdjacentHTML('beforeend', `<div class="mx-spark"><div class="body" style="position:absolute;inset:0"></div></div>`);
-    hist[v.id] = []; });
-  const num = (t) => { const m = String(t).replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : null; };
-  const wave = (col) => { let d = 'M0 ' + H / 2; for (let x = 0; x <= W * 2; x += 10) d += ` L${x} ${(H / 2 + Math.sin(x / W * Math.PI * 4) * 9).toFixed(1)}`;
-    return `<div class="mx-wave" style="color:${col}"><svg viewBox="0 0 ${W * 2} ${H}" preserveAspectRatio="none"><path class="ln" stroke="currentColor" d="${d}" opacity=".55" vector-effect="non-scaling-stroke"/></svg></div>`; };
-  const sparkSig = {};
-  const spark = (id, val) => {
-    const svg = document.getElementById(id)?.closest('.bento')?.querySelector('.mx-spark .body'); if (!svg) return;
-    const box = svg.closest('.bento');
-    if (val === null) { svg.innerHTML = ''; if (!box.querySelector('.mx-eq')) box.insertAdjacentHTML('beforeend', '<span class="mx-eq"><i></i><i></i><i></i><i></i><i></i></span>'); return; }
-    const h = hist[id]; if (h[h.length - 1] !== val) h.push(val); if (h.length > 40) h.shift();
-    const col = h.length > 1 && h[h.length - 1] < h[0] ? 'var(--red)' : id === 'pl' && val < 0 ? 'var(--red)' : 'var(--green)';
-    const sig = h.join(',') + col; if (sparkSig[id] === sig) return; sparkSig[id] = sig;   // redraw only on change
-    if (h.length < 3) { svg.innerHTML = wave(col); return; }
-    const lo = Math.min(...h), hi = Math.max(...h), sp = hi - lo || 1;
-    const pts = h.map((y, i) => [i / (h.length - 1) * W, H - 6 - (y - lo) / sp * (H - 14)]);
-    const d = 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L'), [ex, ey] = pts[pts.length - 1];
-    svg.innerHTML = `<div style="position:absolute;inset:0;color:${col}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%"><defs><linearGradient id="g${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="${d} L${W} ${H} L0 ${H} Z" fill="url(#g${id})"/><path class="ln" stroke="currentColor" d="${d}" vector-effect="non-scaling-stroke"/></svg><span class="mx-pip" style="left:${(ex / W * 100).toFixed(2)}%;top:${(ey / H * 100).toFixed(2)}%"></span></div>`;
-  };
-  // rolling numbers (Full and Lite)
-  const roll = (el, from, to, text) => {
-    const m = text.replace(/,/g, '').match(/-?\d+(\.\d+)?/); if (!m) return;
-    const dec = (m[0].split('.')[1] || '').length, t0 = performance.now(), dur = 900;
-    const fmt = (x) => text.replace(/-?[\d,]+(\.\d+)?/, (x < 0 ? '-' : '') + Math.abs(x).toLocaleString('en-US', {minimumFractionDigits: dec, maximumFractionDigits: dec}));
-    el.dataset.rolling = '1';
-    const step = (t) => { const p = Math.max(0, Math.min(1, (t - t0) / dur)), e = 1 - Math.pow(1 - p, 3);
-      el.textContent = p < 1 ? fmt(from + (to - from) * e) : text; if (p < 1 && !document.hidden) requestAnimationFrame(step); else { el.textContent = text; delete el.dataset.rolling; } };
-    requestAnimationFrame(step);
-  };
-  const lastTxt = {};
-  const stats = () => document.querySelectorAll('.bento .stat-value').forEach(el => {
-    if (el.dataset.rolling) return;
-    const t = el.textContent, v = num(t), prev = lastTxt[el.id];
-    if (prev === undefined) { lastTxt[el.id] = t; if (v !== null && motion() !== 'off') roll(el, 0, v, t); spark(el.id, v); return; }
-    if (prev !== t) { const pv = num(prev); lastTxt[el.id] = t; if (motion() !== 'off' && v !== null && pv !== null && pv !== v) roll(el, pv, v, t); }
-    spark(el.id, v);
-  });
-  // 3D tilt (Full only), one update per animation frame
-  document.querySelectorAll('.bento, .st-card').forEach(c => {
-    let raf = 0, ev = null;
-    c.addEventListener('mousemove', (e) => { if (motion() !== 'full') return; ev = e; if (raf) return;
-      raf = requestAnimationFrame(() => { raf = 0; const r = c.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width - .5, y = (ev.clientY - r.top) / r.height - .5;
-        c.style.transform = `perspective(700px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg) translateY(-3px)`; }); });
-    c.addEventListener('mouseleave', () => { c.style.transform = ''; });
-  });
-  const tick = () => { const s = window.__lastStatus; if (!s || document.hidden) return; try { ticker(s); stats(); observe(); } catch (e) { console.log('motion', e); } };
-  const _r = refresh;
-  refresh = async function () { await _r(); tick(); };
-})();
-setInterval(refresh, 3000);
-</script>
-<script src="/static/cryptoforge-candles.js"></script>
+  <div class="risk-box"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Risk Warning:</b> ScalpForge only trades demo accounts; real accounts are refused in code. No strategy here has passed its test after costs, so treat every result as an experiment. Past results do not predict future results, and this is not investment advice.</span></div>
+  <div class="foot-bottom"><span>© <span id="year"></span> ScalpForge. All rights reserved.</span><span class="mono">runs on this PC only</span></div>
+</div></footer>
+<script src="/static/scalpforge.js"></script>
 </body>
 </html>

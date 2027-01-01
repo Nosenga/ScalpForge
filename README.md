@@ -135,7 +135,7 @@ ScalpForge/
 │   ├── notifier.py     # Telegram alerts (background thread, token never logged)
 │   ├── bot.py          # the trading loop
 │   └── server.py       # local dashboard (127.0.0.1 only)
-├── static/             # dashboard page and TradeForge theme
+├── static/             # dashboard: index.html, scalpforge.css, scalpforge.js, TradeForge theme
 ├── reports/            # backtest.md, backtest.csv, candidates.json, ml_filter.md
 ├── state/              # kill switch, event log, candle cache (not in git)
 ├── tests/              # safety layer and backtester tests
@@ -186,11 +186,11 @@ About 1 minute; `--refresh` downloads fresh candles.
 
 ### Turning a strategy on (demo forward test)
 
-Open the **Strategies** panel on the dashboard. Every strategy is listed with what it is built for, its held-out backtest score on each symbol and timeframe (trades, win %, average R, verdict) and its best fit. Tick the symbol/timeframe rows you want and press **Save strategies**. The choice is saved in `state/strategies.json` and applies on the next candle, no restart needed. Only symbols in `ALLOWED_SYMBOLS` can be ticked. Switching a strategy off leaves its open trades alone; they still get their stop, target and time exit.
+Open the **Strategies** page on the dashboard. Every strategy is listed with what it is built for, its held-out backtest score on each symbol and timeframe (trades, win %, average R, verdict) and its best fit. Tick the symbol/timeframe rows you want and press **Save strategies**. The choice is saved in `state/strategies.json` and applies on the next candle, no restart needed. Only symbols in `ALLOWED_SYMBOLS` can be ticked. Switching a strategy off leaves its open trades alone; they still get their stop, target and time exit.
 
 `STRATEGIES` in `.env` is only the starting list before you first save on the dashboard. Orders are only sent with `TRADING_ENABLED=true` in `.env`.
 
-Leave `TRADING_ENABLED=false` first for a day to see the signals it would take in the Activity panel.
+Leave `TRADING_ENABLED=false` first for a day to see the signals it would take in the Activity card on the Dashboard page.
 
 ---
 
@@ -268,11 +268,11 @@ checks every poll (5 s), acts at most once per candle, and never on the candle t
 ML filter (that model scores closed candles). On 1-minute gold history it made +0.06R per trade against 0.00R for
 waiting, which is not strong enough to rule out luck (`reports/gold_touch_vs_close.md`), so it runs on demo beside the
 close version. Each strategy may hold one gold position at a time (still inside the max open trades limit), every fill
-logs its slippage, and the Strategy jobs table shows live closed trades, win %, average R and slippage for each.
+logs its slippage, and the Results page shows closed trades, win % and average R for each.
 
 ## ⚙️ Trade Settings (dashboard)
 
-The **Trade settings** panel changes these without a restart. They are saved in `state/controls.json` and apply from the next signal:
+The **Settings** page changes these without a restart. They are saved in `state/controls.json` and apply from the next signal:
 
 | Setting | Meaning | Bounded by |
 |---|---|---|
@@ -291,7 +291,7 @@ A pip target replaces the exit that was backtested, so live results can differ f
 
 ScalpForge uses the same Telegram bot as SignalForge; every message starts with "⚡ ScalpForge". It sends: started/stopped, trade opened (entry, SL, TP), trade closed (why, R and money), orders refused (at most once per 30 minutes per reason), and the kill switch / daily loss stop.
 
-Copy `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from SignalForge's `backend/.env` (local folder `lazy-trader-hub`) into ScalpForge's `.env` (never committed), restart, and press **Test Telegram** on the dashboard.
+Copy `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from SignalForge's `backend/.env` (local folder `lazy-trader-hub`) into ScalpForge's `.env` (never committed), restart, and press **Send a test message** on the Settings page.
 
 ---
 

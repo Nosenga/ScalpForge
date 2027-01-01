@@ -35,6 +35,8 @@ Settings (.env), everything off by default:
     AI_DESK_MODE=off            off | paper (log + pretend trades, no orders) | demo (real orders, DEMO account only)
     AI_DESK_SYMBOLS=XAUUSD      comma-separated; each symbol gets its own desks, stats, kill-rule counter and
                                 headline file (e.g. XAUUSD,BTCUSD). Backtest: gold ~flat, BTC LOSES (reports/ai_desk.md)
+    AI_DESK_BTC=new             new: if BTCUSD is in AI_DESK_SYMBOLS it runs on its own slower desk, paper only
+                                (strategies/btc_desk.py) | old: the M5 desks above, which lost every year | off
     AI_DESK_AGENTS=scan,crawler,social,vet,size,risk     drop a name to switch that agent off (it then abstains)
     AI_DESK_RISK_PERCENT=1.0    SIZE: risk per trade, % of balance
     AI_DESK_MAX_RISK_PERCENT=3.0  SIZE (demo mode): VETO if the broker's minimum lot would risk more than this
@@ -132,6 +134,7 @@ class DeskConfig:
     llm: str = "off"
     llm_key: str = field(default="", repr=False)
     llm_model: str = ""
+    btc: str = "old"                         # .env default is "new", see from_env
 
     @classmethod
     def from_env(cls) -> "DeskConfig":
@@ -159,7 +162,8 @@ class DeskConfig:
                    ema_side="long" if g("AI_DESK_EMA_SIDE", "both").strip().lower() == "long" else "both",
                    compare=g("AI_DESK_COMPARE", "true").strip().lower() in ("1", "true", "yes", "on"),
                    llm=g("AI_DESK_LLM", "off").strip().lower(), llm_key=g("AI_DESK_LLM_KEY", "").strip(),
-                   llm_model=g("AI_DESK_LLM_MODEL", "").strip())
+                   llm_model=g("AI_DESK_LLM_MODEL", "").strip(),
+                   btc=(lambda b: b if b in ("new", "old", "off") else "new")(g("AI_DESK_BTC", "new").strip().lower()))
 
 
 # ------------------------------------------------------------------ indicators
@@ -718,6 +722,10 @@ class AIDeskRunner:
         self.log_path = os.path.join(self.state_dir, "ai_desk_log.jsonl")
         self.events_path = os.path.join(self.state_dir, "events.jsonl")
         self.symbols = tuple(self.cfg.symbols) or (self.cfg.symbol,)
+        self.btc = None                               # Bitcoin's own desk (strategies/btc_desk.py), paper only
+        has_btc = "BTCUSD" in self.symbols
+        if has_btc and self.cfg.btc != "old":         # its old M5 desks stop; their record stays in the logs
+            self.symbols = tuple(x for x in self.symbols if x != "BTCUSD")
         self.desks: Dict[str, Dict[str, Any]] = {}     # desk name -> setup, agents, timeframe
         for setup in self.cfg.setups:
             full, core = SETUP_DESKS[setup]
@@ -733,6 +741,9 @@ class AIDeskRunner:
         self._status_cache = (None, None)
         self.feed: deque = deque(maxlen=40)          # newest decisions for the dashboard's live feed
         self._seed_feed()
+        if has_btc and self.cfg.btc == "new" and self.enabled:
+            from strategies.btc_desk import BtcDesk
+            self.btc = BtcDesk(self)
 
     @staticmethod
     def feed_item(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -811,6 +822,15 @@ class AIDeskRunner:
                 if self.bot.__dict__.get("last_eval", {}).get(f"ai_desk:{sym}", {}).get("result") != msg:
                     self.bot.log("error", msg)
                 self.bot.__dict__.setdefault("last_eval", {})[f"ai_desk:{sym}"] = {"candle": "-", "result": msg}
+        if self.btc:
+            try:
+                for desk in self.btc.step(now):
+                    done[f"BTCUSD {desk}"] = self.btc.last[f"BTCUSD {desk}"]
+                self.btc.error = ""
+            except Exception as e:  # noqa: BLE001  (no internet or no MT5 price: retried in a minute)
+                if self.btc.error != str(e):
+                    self.bot.log("warn", f"AI Desk BTCUSD: {e}")
+                self.btc.error = str(e)
         return done or None
 
     def _tick_symbol(self, sym: str, now: datetime, news: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
@@ -887,7 +907,9 @@ class AIDeskRunner:
             if os.path.exists(hp):
                 with open(hp, encoding="utf-8") as f:
                     n_head += sum(1 for _ in f)
-        out = {"mode": self.cfg.mode, "symbols": list(self.symbols), "desks": desks, "headlines_logged": n_head,
+        if self.btc:
+            desks.update(self.btc.status())
+        out = {"mode": self.cfg.mode, "symbols": list(self.symbols) + (["BTCUSD"] if self.btc else []), "desks": desks, "headlines_logged": n_head,
                "headlines_pending": sum(len(r.pending) for r in self.headlines.values()) if self.headlines else 0,
                "rule": f"After {KILL_DAYS} trading days: below {KILL_MIN_R:+.2f}R per trade or t below {KILL_MIN_T} "
                        "= switch off for good, no tuning"}
@@ -898,7 +920,7 @@ class AIDeskRunner:
                     "direction": x["results"][0].data.get("direction"),
                     "chief": x["chief"].verdict, "reason": x["chief"].reason,
                     "votes": [{"agent": r.agent, "verdict": r.verdict, "reason": r.reason} for r in x["results"]]}
-                for d, x in self.last.items()}
+                for d, x in {**self.last, **(self.btc.last if self.btc else {})}.items()}
 
 
 # ------------------------------------------------------------------ manual test

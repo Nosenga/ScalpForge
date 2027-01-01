@@ -70,6 +70,8 @@ If core does as well as full, the news and VET agents are dead weight.
 | 72 variants | | | mean -0.18 | 0 of 72 positive |
 | Walk-forward | 160 | 33.8 | **-0.25** | -2.96 |
 
+**Update 2027-01-01:** on nine years of Binance candles these rules lose after costs in every year (-0.14R over 2,680 trades, +0.02R before costs). Bitcoin now has its own slower desk: see `ai_desk_btc.md`.
+
 On BTC the setup clearly **loses**, and weekends are the worst. The median stop is about $513, roughly 5.6% of the account at 0.01 lot. BTC runs as its own paper desk (`AI_DESK_SYMBOLS=XAUUSD,BTCUSD`), with separate stats, kill-rule counter and headline file (`state/ai_desk_headlines_BTCUSD.jsonl`), so its results don't mix with gold's. BTC has its own news keywords: war and fear count as bearish for BTC, while they're bullish for gold, and ETF flows, hacks and regulation are included.
 
 ## EMA20/50 pullback-bounce (added 2026-12-19, `AI_DESK_SETUPS=ema_bounce`)

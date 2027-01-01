@@ -574,7 +574,7 @@
         <div class="ad-feed" id="adFeed"></div>
       </div>
     </div>
-    <p class="text-3" style="font-size:.75rem;margin-top:1rem">Backtest (reports/ai_desk.md): gold +0.05R per trade, walk-forward +0.02R (no proven edge); BTC loses (−0.13R). Mode is set in .env: AI_DESK_MODE=off | paper | demo.</p>
+    <p class="text-3" style="font-size:.75rem;margin-top:1rem">Backtest (reports/ai_desk.md): gold +0.05R per trade, walk-forward +0.02R (no proven edge). Bitcoin's new desk (reports/ai_desk_btc.md): 4h +0.21R over 83 trades in 2024–26, not enough to prove an edge. Mode is set in .env: AI_DESK_MODE=off | paper | demo.</p>
   </section>
   </div>
 
@@ -924,14 +924,17 @@ const AD_AGENTS = [
   {id: 'social', name: 'SOCIAL', role: 'Mood', g: '◐'}, {id: 'vet', name: 'VET', role: 'Trend', g: '✓'},
   {id: 'size', name: 'SIZE', role: 'Math', g: '⚖'}, {id: 'risk', name: 'RISK', role: 'Rules', g: '⛨'},
   {id: 'chief', name: 'CHIEF', role: 'Lead', g: '★'}, {id: 'fills', name: 'FILLS', role: 'Orders', g: '⇄'}];
+// Bitcoin's own desk (strategies/btc_desk.py) has FLOW and CROWD where the gold desk has CRAWLER and SOCIAL
+const AD_BTC = AD_AGENTS.map(a => ({crawler: {id: 'flow', name: 'FLOW', role: 'Volume', g: '≋'}, social: {id: 'crowd', name: 'CROWD', role: 'Funding', g: '◐'}}[a.id] || a));
+const adAgents = (desk) => String(desk || '').startsWith('btc') ? AD_BTC : AD_AGENTS;
 const AD = {sel: null, animated: {}, seen: null, head: 0, on: false};
 const adCls = (v) => ({APPROVE: 'v-approve', VETO: 'v-veto', ABSTAIN: 'v-abstain'}[v] || 'v-idle');
 const adShort = (t, n = 90) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const adLabel = (k, x) => { const desk = x ? x.desk : k.split(' ').slice(1).join(' '); return `${x ? x.symbol : k.split(' ')[0]} · ${desk.startsWith('ema') ? 'EMA bounce ' : ''}${desk.endsWith('core') ? 'Core' : 'Full'}`; };
+const adLabel = (k, x) => { const desk = x ? x.desk : k.split(' ').slice(1).join(' '); return `${x ? x.symbol : k.split(' ')[0]} · ${desk.startsWith('ema') ? 'EMA bounce ' : desk.startsWith('btc swing') ? 'Swing 4h ' : desk.startsWith('btc day') ? 'Day 1h ' : ''}${desk.endsWith('core') ? 'Core' : 'Full'}`; };
 
 function adNodes(last) {
   const votes = {}; (last ? last.votes : []).forEach(v => votes[v.agent] = v);
-  return AD_AGENTS.map((a, i) => {
+  return adAgents((AD.sel || '').split(' ').slice(1).join(' ')).map((a, i) => {
     let v = votes[a.id], verdict = v ? v.verdict : null, why = v ? v.reason : (last ? 'not reached: no setup on this candle' : 'waiting for the first vote');
     if (a.id === 'chief' && last) { verdict = last.chief; why = last.reason; }
     if (a.id === 'fills') { verdict = last && last.filled ? 'APPROVE' : null; why = last && last.filled ? `${AD.mode === 'demo' ? 'order sent' : 'paper trade opened'} (${last.direction || ''})` : 'no trade on this candle'; }
@@ -968,7 +971,7 @@ function adRing(k, x) {
   return `<div class="ad-ring ${esc(r.status)}" title="${esc(r.text)}">
     <div class="wrap"><svg viewBox="0 0 84 84" width="84" height="84"><circle class="bg" cx="42" cy="42" r="34"/>
       <circle class="fg" cx="42" cy="42" r="34" style="--off:${(C * (1 - p)).toFixed(1)}"/></svg>
-      <div class="mid"><div><b>${esc(r.trading_days)}</b>/${esc(r.days_needed)}<br><span class="text-3" style="font-size:.6rem">days</span></div></div></div>
+      <div class="mid"><div><b>${esc(r.trading_days)}</b>/${esc(r.days_needed)}<br><span class="text-3" style="font-size:.6rem">${esc(r.unit || 'days')}</span></div></div></div>
     <div class="t">${esc(adLabel(k, x))}</div>
     ${x.paper_account ? `<div class="bal ${x.paper_account.pnl > 0 ? 'text-green' : x.paper_account.pnl < 0 ? 'text-red' : 'text-2'}">${adMoney(x.paper_account.balance, x.paper_account.currency)}</div>` : ''}
     <div class="s">${esc(r.trades)} trades · ${r.avg_r == null ? '–' : signed(r.avg_r, 3) + 'R'} · t ${r.t == null ? '–' : esc(r.t)}</div>
@@ -985,7 +988,7 @@ function adFeed(feed, force) {
   if (!items.length) { $('adFeed').innerHTML = `<div class="ad-empty">${AD.on ? 'No setups yet. SCAN looks near the Asian high/low between 09:00 and 17:00 your time.' : 'AI Desk is off.'}</div>`; return; }
   $('adFeed').innerHTML = items.map(f => {
     const key = `${f.time}|${f.symbol}|${f.desk}`, isNew = !first && !AD.seen.has(key); AD.seen.add(key);
-    const dots = AD_AGENTS.slice(0, 6).map(a => { const v = (f.votes || []).find(x => x.agent === a.id); return `<i class="${v ? esc(v.verdict) : ''}" title="${a.name}: ${esc(v ? v.verdict + ' · ' + v.reason : 'not reached')}"></i>`; }).join('');
+    const dots = adAgents(f.desk).slice(0, 6).map(a => { const v = (f.votes || []).find(x => x.agent === a.id); return `<i class="${v ? esc(v.verdict) : ''}" title="${a.name}: ${esc(v ? v.verdict + ' · ' + v.reason : 'not reached')}"></i>`; }).join('');
     const chief = f.chief || 'ABSTAIN';
     return `<div class="ad-item${isNew ? ' new' : ''}${f.direction ? '' : ' dim'}">
       <div class="mono text-3" style="font-size:.7rem">${fmtClock(f.time)}</div>
@@ -1009,12 +1012,12 @@ function renderDesk(s) {
   $('adLive').className = 'ad-live' + (AD.on && s.bot_running ? ' on' : '');
   $('adMode').innerHTML = `<span class="badge ${AD.on ? (d.mode === 'demo' ? 'badge-yellow' : 'badge-green') : 'badge-blue'}">${esc(d.mode)}</span>`;
   $('adClockBox').style.display = AD.on ? '' : 'none';
-  $('adRule').textContent = d.rule;
   const keys = Object.keys(d.desks || {});
   if (!keys.includes(AD.sel)) AD.sel = keys[0] || null;
   const seg = keys.map(k => `<button role="tab" data-k="${esc(k)}" aria-selected="${k === AD.sel}">${esc(adLabel(k, d.desks[k]))}</button>`).join('');
   if (AD.seg !== seg) { AD.seg = seg; $('adSeg').innerHTML = seg; }
   const last = AD.sel ? (d.last || {})[AD.sel] : null;
+  $('adRule').textContent = (AD.sel && d.desks[AD.sel].kill_rule.unit && d.desks[AD.sel].kill_rule.rule) || d.rule;
   const pipe = $('adPipe'), sig = `${AD.sel}|${last ? last.candle : ''}|${last ? last.chief : ''}`;
   if (AD.pipeSig !== sig + d.mode) {                    // rebuild only on a new vote, so the pulses don't restart
     AD.pipeSig = sig + d.mode;

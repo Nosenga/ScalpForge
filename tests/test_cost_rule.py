@@ -89,3 +89,24 @@ def test_gold_evening_is_paper_only_and_times_in_new_york(tmp_path, monkeypatch)
     assert "Too early" in g.status()["verdict"]
     assert not hasattr(ge, "mt5_link") or not hasattr(ge, "place_order")
     assert ss.parse("gold_evening:XAUUSD:M5") is None              # can't be put on the trading list
+
+
+def test_relaxed_mode_paper_trades_what_strict_skips(tmp_path, monkeypatch):
+    b = make_bot(tmp_path, monkeypatch)
+    monkeypatch.setattr(botmod.mt5_link, "tick", lambda *a, **k: {"bid": 100.0, "ask": 100.3})
+    b._enter(JOB, "BUY", 5.0, 10.0, META, None, {})              # strict: skipped, nothing opened
+    assert not getattr(b, "paper", {})
+    b.controls.filter_mode = "relaxed"
+    b._enter(JOB, "BUY", 5.0, 10.0, META, None, {})              # relaxed: paper trade, still no order
+    t = b.paper["donchian_touch:XAUUSD:M5 relaxed"]
+    assert t["tp"] == pytest.approx(110.3) and t["costs"]["rule"] == "cost limit"
+
+
+def test_filter_mode_validation():
+    from scalpforge import controls as ctl
+    s = NS(max_lot=0.01, max_positions=2)
+    ok = {"lot": 0.01, "lot_cap": 0.01, "max_open": 1, "max_trades_day": 5, "tp_pips": 0}
+    assert ctl.validate({**ok, "filter_mode": "relaxed"}, s).filter_mode == "relaxed"
+    assert ctl.validate(ok, s).filter_mode == "strict"
+    with pytest.raises(ValueError):
+        ctl.validate({**ok, "filter_mode": "yolo"}, s)

@@ -54,6 +54,7 @@ class Controls:
     entry_atr: float = 0.5
     entry_expiry: int = 12
     ignore_spread: bool = False      # dashboard opt-in: skip every spread check (costs are still paid)
+    filter_mode: str = "strict"      # "relaxed": signals the entry filters skip are paper-traded as "<job> relaxed"
 
 
 def hard_limits(s: Settings) -> dict:
@@ -85,6 +86,9 @@ def validate(data: dict, s: Settings) -> Controls:
     ign = data.get("ignore_spread", False)
     if not isinstance(ign, bool):
         raise ValueError("ignore_spread must be true or false")
+    mode = data.get("filter_mode", "strict")
+    if mode not in ("strict", "relaxed"):
+        raise ValueError("Filter mode must be strict or relaxed")
     etype = data.get("entry_type", "market")
     if etype not in ENTRY_TYPES:
         raise ValueError("Entry type must be market, limit or stop")
@@ -107,7 +111,7 @@ def validate(data: dict, s: Settings) -> Controls:
     if not (risk == risk and 0 <= risk <= MAX_RISK_PCT):
         raise ValueError(f"Risk per trade must be 0 (fixed lot) to {MAX_RISK_PCT}%")
     return Controls(lot=lot, lot_cap=lot_cap, max_open=max_open, max_trades_day=trades, tp_pips=tp, risk_pct=risk,
-                    ignore_spread=ign, entry_type=etype, entry_atr=eatr, entry_expiry=eexp)
+                    ignore_spread=ign, entry_type=etype, entry_atr=eatr, entry_expiry=eexp, filter_mode=mode)
 
 
 def load(s: Settings) -> Controls:
@@ -138,6 +142,8 @@ def load(s: Settings) -> Controls:
         ok = False
     if not ok:
         c.entry_type, c.entry_atr, c.entry_expiry = "market", 0.5, 12
+    if c.filter_mode not in ("strict", "relaxed"):
+        c.filter_mode = "strict"
     return c
 
 

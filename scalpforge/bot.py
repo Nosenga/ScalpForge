@@ -535,7 +535,8 @@ class Bot:
         if not in_session:
             self.log("skip", f"{job['key']} {action}: outside its trading hours ({p['session']}, "
                              f"candle {bar_time:%H:%M} UTC)")
-            return
+            return self._relaxed(job, action, float(sig["sl"]), float(sig["tp"]),
+                                 mt5_link.symbol_meta(job["symbol"], s), "trading hours")
         meta = mt5_link.symbol_meta(job["symbol"], s)
         p_win = None
         if self.ml is not None and not job.get("watch"):    # model was never trained on watch symbols
@@ -543,7 +544,7 @@ class Bot:
                                     job["strategy"], int(sig["signal"]), float(sig["sl"]))
             if p_win < self.ml["threshold"]:
                 self.log("skip", f"{job['key']} {action}: ML score {p_win:.2f} below {self.ml['threshold']:.2f}")
-                return
+                return self._relaxed(job, action, float(sig["sl"]), float(sig["tp"]), meta, "ML filter")
         self._enter(job, action, float(sig["sl"]), float(sig["tp"]), meta, p_win, {}, atr_now=float(atr(df).iloc[-1]))
 
     def _run_touch(self, job):
@@ -617,6 +618,16 @@ class Bot:
             return spread_price, "spread only, no measured slippage for this symbol"
         return spread_price + 2 * float(slip), ""
 
+    def _relaxed(self, job, action, sl_dist, tp_dist, meta, rule):
+        """Relaxed mode: a signal the strict entry filters skipped becomes a PAPER trade under "<job> relaxed",
+        scored after costs, so we can see whether the filters skip winners or losers. Never a real order."""
+        if getattr(self.controls, "filter_mode", "strict") != "relaxed" or not sl_dist or sl_dist <= 0:
+            return
+        cost, _ = self._cost(job["symbol"], meta["spread"] * meta["point"])
+        spread = meta["spread"] * meta["point"]
+        self._paper_open({**job, "key": f"{job['key']} relaxed", "watch": True}, action, float(sl_dist), float(tp_dist),
+                         meta, costs={"spread_r": spread / sl_dist, "slip_r": (cost - spread) / sl_dist, "rule": rule})
+
     def _enter(self, job, action, sl_dist, tp_default, meta, p_win, extra, note="", atr_now=None, level=None):
         """Shared order path: cost rule, pip-target override, spread check, trading switch, risk guard, logging."""
         s, p = self.settings, job["params"]
@@ -631,7 +642,7 @@ class Bot:
             # applies to demo orders and paper jobs alike, even with "Ignore the spread" on (MAX_COST_SL_FRACTION=0 turns it off)
             self.log("skip", f"{job['key']} {action}: costs are {cost_r:.0%} of the stop, over the {frac:.0%} limit"
                              + (f" ({cost_note})" if cost_note else ""))
-            return
+            return self._relaxed(job, action, sl_dist, tp_default, meta, "cost limit")
         extra = {**extra, "cost_r": round(cost_r, 4)} if cost_r is not None else extra
         if job.get("watch"):
             # Paper trades test the strategy as it was backtested: its own target and spread rule. The pip
@@ -639,7 +650,7 @@ class Bot:
             # which turned every index paper trade into a +0.01R win and made the results meaningless).
             if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
                 self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
-                return
+                return self._relaxed(job, action, sl_dist, tp_default, meta, "spread")
             slip = cost - spread * meta["point"]
             return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta,
                                     costs={"spread_r": spread * meta["point"] / sig["sl"], "slip_r": slip / sig["sl"]})
@@ -648,10 +659,10 @@ class Bot:
             if tp_dist <= 2 * spread * meta["point"] and not c.ignore_spread:
                 self.log("skip", f"{job['key']} {action}: {c.tp_pips:g}-pip target is not more than twice the "
                                  f"spread ({spread} pts)")
-                return
+                return self._relaxed(job, action, sl_dist, tp_default, meta, "pip target vs spread")
         if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"] and not c.ignore_spread:
             self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
-            return
+            return self._relaxed(job, action, sl_dist, tp_default, meta, "spread")
         if not s.trading_enabled or kill_switch_on():
             self.log("watch", f"{job['key']} would {action} (SL {sig['sl']:.5g}, TP {tp_dist:.5g}); "
                               f"not sent: {'kill switch on' if kill_switch_on() else 'trading off'}")

@@ -515,6 +515,7 @@
       <div><label class="label" for="cCap">Lot cap</label><input class="input mono" id="cCap" type="number" min="0.01" step="0.01"><div class="ctl-hint" id="hCap"></div></div>
       <div><label class="label" for="cOpen">Max open trades</label><input class="input mono" id="cOpen" type="number" min="1" step="1"><div class="ctl-hint" id="hOpen"></div></div>
       <div><label class="label" for="cDay">Max trades per day</label><input class="input mono" id="cDay" type="number" min="1" step="1"><div class="ctl-hint">counted from 00:00 UTC (02:00 your time)</div></div>
+      <div><label class="label" for="cMode">Entry filters</label><select class="input" id="cMode"><option value="strict">Strict (skip when filters say no)</option><option value="relaxed">Relaxed: also paper-trade what strict skips</option></select><div class="ctl-hint">Relaxed trades are paper only for now, shown as "… relaxed" in Results. Stops and limits are the same in both.</div></div>
       <div><label class="label" for="cEntry">Entry orders</label><select class="input" id="cEntry"><option value="market">Market (enter at once)</option><option value="limit">Limit (wait for a better price)</option><option value="stop">Stop (wait for the move to continue)</option></select><div class="ctl-hint" id="hEntry"></div></div>
       <div class="pend-only"><label class="label" for="cEAtr">Order distance (ATR)</label><input class="input mono" id="cEAtr" type="number" min="0.05" max="3" step="0.05"><div class="ctl-hint">how far from the price the order waits; 1 ATR = one average candle</div></div>
       <div class="pend-only"><label class="label" for="cEExp">Order expiry (candles)</label><input class="input mono" id="cEExp" type="number" min="1" max="50" step="1"><div class="ctl-hint">cancelled if not filled by then. A waiting order counts as an open trade</div></div>
@@ -847,8 +848,8 @@ $('btFilter').onchange = renderBacktest;
 const CTL = {cTp: 'tp_pips', cLot: 'lot', cRisk: 'risk_pct', cCap: 'lot_cap', cOpen: 'max_open', cDay: 'max_trades_day', cEAtr: 'entry_atr', cEExp: 'entry_expiry'};
 const ENTRY_HINT = {market: 'buys and sells at the current price', limit: 'buy limit below the price, sell limit above it', stop: 'buy stop above the price, sell stop below it. The gold touch strategy leaves its stop order at the 20-candle high/low'};
 let ctlSaved = null, ctlDirty = false;
-function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; $('cSpread').checked = !!c.ignore_spread; $('cEntry').value = c.entry_type || 'market'; ctlDirty = false; ctlWarn(); }
-['cSpread', 'cEntry'].forEach(id => $(id).addEventListener('change', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); }));
+function fillControls(c) { for (const [id, k] of Object.entries(CTL)) $(id).value = c[k]; $('cSpread').checked = !!c.ignore_spread; $('cEntry').value = c.entry_type || 'market'; $('cMode').value = c.filter_mode || 'strict'; ctlDirty = false; ctlWarn(); }
+['cSpread', 'cEntry', 'cMode'].forEach(id => $(id).addEventListener('change', () => { ctlDirty = true; $('ctlState').textContent = 'Unsaved changes'; ctlWarn(); }));
 function ctlWarn() {
   $('hEntry').textContent = ENTRY_HINT[$('cEntry').value]; document.querySelectorAll('.pend-only').forEach(e => e.style.display = $('cEntry').value === 'market' ? 'none' : '');
   $('ctlWarn').style.display = +$('cTp').value > 0 ? 'flex' : 'none'; $('spreadWarn').style.display = $('cSpread').checked ? 'flex' : 'none'; }
@@ -864,7 +865,7 @@ Object.keys(CTL).forEach(id => $(id).addEventListener('input', () => { ctlDirty 
 $('ctlReset').onclick = () => { if (ctlSaved) fillControls(ctlSaved); $('ctlState').textContent = 'Changes undone'; };
 $('ctlSave').onclick = async () => {
   const body = {}; for (const [id, k] of Object.entries(CTL)) body[k] = $(id).value === '' ? null : Number($(id).value);
-  body.ignore_spread = $('cSpread').checked; body.entry_type = $('cEntry').value;
+  body.ignore_spread = $('cSpread').checked; body.entry_type = $('cEntry').value; body.filter_mode = $('cMode').value;
   const btn = $('ctlSave'); btn.disabled = true;
   try {
     const r = await fetch('/api/controls', {method: 'POST', headers: {'X-ScalpForge': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});

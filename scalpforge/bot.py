@@ -577,6 +577,14 @@ class Bot:
         spread = meta["spread"]
         c = self.controls
         tp_dist = float(sig["tp"])
+        if job.get("watch"):
+            # Paper trades test the strategy as it was backtested: its own target and spread rule. The pip
+            # target and "ignore the spread" are for real orders only (a 50-pip target is 0.5 index points,
+            # which turned every index paper trade into a +0.01R win and made the results meaningless).
+            if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"]:
+                self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
+                return
+            return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta)
         if c.tp_pips:
             tp_dist = c.tp_pips * ctl.pip_size(job["symbol"], meta["point"])
             if tp_dist <= 2 * spread * meta["point"] and not c.ignore_spread:
@@ -586,8 +594,6 @@ class Bot:
         if spread * meta["point"] > p.get("spread_frac", 1.0) * sig["sl"] and not c.ignore_spread:
             self.log("skip", f"{job['key']} {action}: spread {spread} pts too wide for this setup")
             return
-        if job.get("watch"):
-            return self._paper_open(job, action, float(sig["sl"]), tp_dist, meta)
         if not s.trading_enabled or kill_switch_on():
             self.log("watch", f"{job['key']} would {action} (SL {sig['sl']:.5g}, TP {tp_dist:.5g}); "
                               f"not sent: {'kill switch on' if kill_switch_on() else 'trading off'}")

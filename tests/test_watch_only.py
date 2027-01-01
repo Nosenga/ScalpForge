@@ -59,3 +59,17 @@ def test_asia_range_paper_trade_exits_at_16_ny(tmp_path, monkeypatch):
     t = b.paper["asia_range:XAUUSD:M5"]
     ny = t["exit_at"].astimezone(ZoneInfo("America/New_York"))
     assert (ny.hour, ny.minute) == (16, 0) and t["exit_at"] > botmod._now()
+
+
+def test_paper_trades_ignore_the_pip_target_and_spread_switch(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+    b, sent = make_bot(tmp_path, monkeypatch, [{"bid": 100.0, "ask": 100.2}])
+    b.controls, b.settings = NS(tp_pips=50.0, ignore_spread=True), NS(trading_enabled=True)
+    opened = []
+    monkeypatch.setattr(b, "_paper_open", lambda job, action, sl, tp, meta: opened.append(tp), raising=False)
+    meta = {"spread": 20, "point": 0.01, "digits": 2}
+    job = {"key": "ma_cross:UK100:M5", "symbol": "UK100", "tf": "M5", "watch": True, "params": {"spread_frac": 0.25}}
+    b._enter(job, "BUY", 5.0, 10.0, meta, None, {})
+    assert opened == [10.0] and not sent                  # the strategy's own target, not 50 "pips"
+    b._enter(job, "BUY", 0.5, 1.0, meta, None, {})        # spread 0.2 > 25% of a 0.5 stop: skipped as tested
+    assert opened == [10.0]
